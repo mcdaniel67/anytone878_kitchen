@@ -148,11 +148,39 @@ class Radio:
             out[name] = dict(version=ver, code=code, code_len=code_len, ram=ram, ram_len=ram_len)
         return out
 
+    def fw_model(self):
+        """Which model's debug-channel image is running: task_p3's call into dbg_fast sits at a
+        model-specific site (tools/selfflash.py P3_SITES)."""
+        if getattr(self, "_fw_model", None):
+            return self._fw_model
+        for m, site in (("uv", 0x080813D4), ("uvii", 0x0808140C)):
+            h1, h2 = struct.unpack("<HH", self.peek(site, 4))
+            if h1 & 0xF800 == 0xF000 and h2 & 0xD000 == 0xD000:
+                s = (h1 >> 10) & 1
+                off = (s << 24) | ((1 - (((h2 >> 13) & 1) ^ s)) << 23) | ((1 - (((h2 >> 11) & 1) ^ s)) << 22) \
+                    | ((h1 & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)
+                t = site + 4 + off - ((1 << 25) if s else 0)
+                if 0x080078EC <= t < 0x08007B28:
+                    self._fw_model = m
+                    return m
+        raise IOError("can't tell the model: no debug channel v2 at a known site")
+
+    def sym(self, name):
+        """Address of a named function/global for the running model (annotations/ or annotations/uvii/)."""
+        m = self.fw_model()
+        d = hcfg.ROOT / "annotations" / ("" if m == "uv" else m)
+        for fn in ("names.txt", "globals.txt"):
+            for line in (d / fn).read_text().splitlines():
+                f = line.split("#")[0].split()
+                if len(f) >= 2 and f[1] == name:
+                    return int(f[0], 16)
+        raise KeyError("%s not known for %s" % (name, m))
+
     def key(self, code):
-        """Same as keypad_scan: key code -> 0x20000901, FUN_08028F50 posts it to the UI task's mailbox
+        """Same as keypad_scan: key code -> key_post_code, key_post_wait posts it to the UI task's mailbox
         and blocks until task_p10_keys_ui has handled it (so the reply means the key is done)."""
-        self.poke(0x20000901, bytes([code]))
-        self.call(0x08028F50)
+        self.poke(self.sym("key_post_code"), bytes([code]))
+        self.call(self.sym("key_post_wait"))
 
     # ---- firmware update (protocol: pc_write_codeplug_block, screen 0x13) ----
     # ---- bootloader firmware update (PTT+PF3 at power-on; docs/pc_link.md §9). Use tools/flash.py. ----
@@ -253,7 +281,7 @@ def main():
         elif a.cmd == "key":
             for k in a.args:
                 r.key(int(k, 0)); time.sleep(0.3)
-            print("screen=%#04x" % r.peek(0x20000951, 1)[0])
+            print("screen=%#04x" % r.peek(r.sym("screen_id"), 1)[0])
         elif a.cmd == "mods":
             ms = r.mods()
             if not ms:
@@ -261,8 +289,9 @@ def main():
             for n, m in ms.items():
                 print("%-12s v%-3d code %#x+%-5d RAM %#x+%d" % (n, m["version"], m["code"], m["code_len"], m["ram"], m["ram_len"]))
         elif a.cmd == "screen":
-            scr = r.peek(0x20000951, 1)[0]; node = r.peek(0x20000B20, 1)[0]; depth = r.peek(0x20000B30, 1)[0]
-            path = struct.unpack("<10I", r.peek(0x20007DF0, 40))
+            scr = r.peek(r.sym("screen_id"), 1)[0]; node = r.peek(r.sym("menu_node"), 1)[0]
+            depth = r.peek(r.sym("menu_depth"), 1)[0]
+            path = struct.unpack("<10I", r.peek(r.sym("menu_path"), 40))
             print("screen=%#04x node=%d depth=%d path=%s" % (scr, node, depth, list(path[:max(depth, 1)])))
         else:
             ap.error("unknown cmd")

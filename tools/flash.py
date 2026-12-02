@@ -33,6 +33,31 @@ from radio import Radio
 
 SPI_LEN, CDI_LEN = 51, 278
 DBG_P3 = bytes.fromhex("86f7bffa")    # baseline debug v2: task_p3's bl -> dbg_link_step at SF.P3_SITE
+FAST_HOLE = (0x080078EC, 0x08007B28)  # dbg_fast's home (patches/mkpatch_debug.py), same on every model
+
+
+def bl_target(img, site):
+    """Target of a Thumb-2 BL at `site`, or None."""
+    o = site - SF.APP
+    h1, h2 = struct.unpack_from("<HH", img, o)
+    if h1 & 0xF800 != 0xF000 or h2 & 0xD000 != 0xD000:
+        return None
+    s = (h1 >> 10) & 1
+    j1, j2 = (h2 >> 13) & 1, (h2 >> 11) & 1
+    i1, i2 = 1 - (j1 ^ s), 1 - (j2 ^ s)
+    off = (s << 24) | (i1 << 23) | (i2 << 22) | ((h1 & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)
+    if s:
+        off -= 1 << 25
+    return site + 4 + off
+
+
+def has_debug_channel(img):
+    """task_p3's call to usb_pc_link_step redirected into dbg_fast (UV site, or the UVII site)."""
+    for site in SF.P3_SITES:
+        t = bl_target(img, site)
+        if t is not None and FAST_HOLE[0] <= t < FAST_HOLE[1]:
+            return True
+    return False
 
 
 def find_files(arg):
@@ -157,7 +182,7 @@ def main():
                     help="allow an image without the debug channel / selfflash mod")
     args = ap.parse_args()
     img, boot = find_files(args.image)
-    live_ok = img[SF.P3_SITE - SF.APP:SF.P3_SITE - SF.APP + 4] == DBG_P3
+    live_ok = has_debug_channel(img)
     if not (live_ok and SF.image_has_selfflash(img)) and not args.no_selfflash_ok:
         raise SystemExit("IMAGE lacks the debug channel or the selfflash mod (patches/modbuild.py ... selfflash): "
                          "after this flash only bootloader mode works. Pass --no-selfflash-ok if intended.")

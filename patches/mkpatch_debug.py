@@ -67,9 +67,12 @@ HOOK_BYTES = bytes.fromhex("fef752fd")
 DISPATCH = 0x0807FC2E           # pc_cmd_dispatch
 REPLY = 0x0807CFB2              # FUN_0807CFB2(len): usb_cdc_tx(handle, len) of 0x2000D5A8
 BUF, LEN = 0x2000D5A8, 0x20001090
+MODEL = "uv"
 HOLE = (0x080065C8, 0x0800671C)  # inside TIM_ICInit+TIM_PWMIConfig (unreferenced), between live literal pools at 0x080065C4 and 0x0800671C-0x0800672F
 
-SRC = f"""
+def hook_src():
+    """dbg_hook assembly; a function so it picks up configure()'s per-model addresses."""
+    return f"""
     push {{r4, r5, r6, r7, lr}}
     movw r4, #{BUF & 0xffff}
     movt r4, #{BUF >> 16}
@@ -354,11 +357,62 @@ def test_fast(img, syms, fw, modemu):
     print("emulation: USB IRQ makes no OS calls (pends IRQ 25 only with a packet), IRQ 25 posts p3 flag, debug served during TX, passthrough OK")
 
 
+def configure(model, region):
+    """Point the module constants at `model`. UV: the reference values above. Other models: every
+    code address is carried over with tools/port_model.py's map (function matched by normalized code,
+    same offset inside it) and re-checked against that image's bytes; library holes and vectors sit at
+    the same addresses, and their bytes must equal the UV's."""
+    global STOCK, STOCK_SHA, IN, IN_SHA, OUT, STEM, BINNAME, VEC_ORIG, VEC_WAKE_ORIG, P3_SITE, P3_ORIG
+    global HOOK_SITE, HOOK_BYTES, DISPATCH, REPLY, BUF, LEN, MODEL
+    MODEL = model
+    if model == "uv" and region == 1:
+        return
+    name = {"uv": "D878UV", "uvii": "D878UVII"}[model]
+    STOCK, STOCK_SHA = hcfg.fw_path(model), hcfg.MODELS[model]["sha256"]["CDD"]
+    IN = hcfg.OUT / f"{name}_V4.00_bandunlock_r{region}/{name}_V4.00_bandunlock_r{region}.bin"
+    IN_SHA = None                                        # not pinned: checked against a fresh rebuild
+    OUT = hcfg.OUT / f"{name}_V4.00_bandunlock_r{region}_dbg2"
+    STEM = hcfg.MODELS[model]["stem"]
+    BINNAME = f"{name}_V4.00_bandunlock_r{region}_dbg2.bin"
+    if model == "uv":
+        return
+    import port_model as PM
+    uvimg, img = hcfg.load_fw("uv"), hcfg.load_fw(model)
+    o = lambda a: a - BASE
+    for lo, hi in (HOLE, FAST_HOLE, FAST_DEAD, DEAD, (FALSE_POS[0] - 2, FALSE_POS[1] + 2)):
+        assert img[o(lo):o(hi)] == uvimg[o(lo):o(hi)], f"{model}: library range {lo:#x}-{hi:#x} differs from the UV"
+    amap, bodies = PM.load_map(model), PM.read_functions()[0]
+    port = lambda a: PM.port_addr(a, model, amap, bodies)
+    fw = __import__("modbuild").firmware_symbols(model)
+    DISPATCH, REPLY = amap[DISPATCH], amap[REPLY]
+    assert DISPATCH == fw["pc_cmd_dispatch"][0]
+    usb_irq = struct.unpack("<I", VEC_ORIG)[0] & ~1
+    VEC_ORIG = struct.pack("<I", amap[usb_irq] | 1)
+    dflt = struct.unpack("<I", VEC_WAKE_ORIG)[0] & ~1    # startup default handler
+    VEC_WAKE_ORIG = struct.pack("<I", amap.get(dflt, dflt) | 1)
+    HOOK_SITE, P3_SITE = port(HOOK_SITE), port(P3_SITE)
+    HOOK_BYTES = asm("bl %#x" % DISPATCH, HOOK_SITE)
+    P3_ORIG = asm("bl %#x" % fw["usb_pc_link_step"][0], P3_SITE)
+    BUF, LEN = fw["pc_buf"][0], fw["pc_rx_len"][0]
+    print(f"{model}: dispatch {DISPATCH:#x} reply {REPLY:#x} hook {HOOK_SITE:#x} p3 {P3_SITE:#x} "
+          f"buf {BUF:#x} len {LEN:#x} usb vector {usb_irq:#x}->{amap[usb_irq]:#x}")
+
+
 def main():
+    args = sys.argv[1:]
+    region = 1
+    if "--region" in args:
+        i = args.index("--region")
+        region = int(args[i + 1], 0)
+        del args[i:i + 2]
+    configure(args[0] if args else "uv", region)
     stock = STOCK.read_bytes()
     img = bytearray(IN.read_bytes())
     assert sha(stock) == STOCK_SHA, "stock image mismatch"
-    assert sha(img) == IN_SHA, "band-unlock r1 image mismatch (rebuild with mkpatch_bandunlock.py uv)"
+    if IN_SHA:
+        assert sha(img) == IN_SHA, "band-unlock r1 image mismatch (rebuild with mkpatch_bandunlock.py uv)"
+    else:
+        print("input %s sha256 %s" % (IN.name, sha(img)))
     lo, hi = HOLE
     o = lambda a: a - BASE
     assert img[o(lo):o(hi)] == stock[o(lo):o(hi)], "hole already modified"
@@ -371,7 +425,7 @@ def main():
     assert not bad, "references into hole: %s" % [tuple(hex(y) if isinstance(y, int) else y for y in x) for x in bad[:10]]
     assert img[o(HOOK_SITE):o(HOOK_SITE) + 4] == HOOK_BYTES, "hook site mismatch"
 
-    code = asm(SRC, lo)
+    code = asm(hook_src(), lo)
     assert len(code) <= hi - lo, "handler too big: %d > %d" % (len(code), hi - lo)
     img[o(lo):o(lo) + len(code)] = code
     img[o(HOOK_SITE):o(HOOK_SITE) + 4] = asm("bl %#x" % lo, HOOK_SITE)
@@ -393,7 +447,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dbgfast_", dir=hcfg.OUT) as tmp:
         obj = Path(tmp) / "dbg_fast.o"
         subprocess.run(["clang", *modbuild.CFLAGS, "-c", str(FAST_SRC), "-o", str(obj)], check=True)
-        ext = modbuild.firmware_symbols()
+        ext = modbuild.firmware_symbols(MODEL)
         ext["DBG_HOOK"] = (lo, True)
         blob, syms = elflink.link(obj.read_bytes(), flo, ext)
     assert flo + len(blob) <= fhi, "dbg_fast too big: %d" % len(blob)
