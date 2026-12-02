@@ -89,6 +89,22 @@ Every Bluetooth path that reads `aprs_board_present` (`bt_power_apply`, `aprs_bo
 first checks `bt_module_ok == 1`. On a radio with no module, forcing `aprs_board_present = 1`
 therefore only unhides the APRS UI.
 
+## BLE data pipe (phone → radio)
+
+With Bluetooth on (`radio_settings[0xB1]` = 1, then `bt_power_apply`), the APRS/BT board's module
+(D878UVII Plus, 2026-12) shows up twice: classic `ELET_AGHF<id>` (headset side) and BLE
+`ELET_AGHF_LE<id>` (connectable peripheral, no pairing needed). BLE services:
+
+| Service | Characteristics | Notes |
+|---|---|---|
+| `0000ff01-…` | `ff02` notify, `ff03` write | a write reached nothing in `bt_rxbuf` |
+| `0000ffe1-…` | `ffe2` notify, `ffe3` write | **transparent pipe to the MCU**: writing `ni7o test` to `ffe3` arrived on UART4 as `+DATA:00,09\r\n` + the 9 raw bytes (length in decimal) |
+| `9e5d1e47-5c13-43a0-8635-82ad38a1386f` | `e3dd50bf…` write/notify/indicate, `92e86c7a…` write, `347f7608…` read | vendor (likely module OTA): untouched |
+
+Stock routes `+DATA:00,` lines to `bt_parse_ptt_key` (the BT PTT accessory); `+ADATA:<len>\r`
+(`FUN_08075008`/`FUN_08075058` length parser) payloads are checked for `HOST` / `PTT`. Not yet
+known: how the MCU sends bytes back out `ffe2` (module command for data TX), and what `HOST` does.
+
 ## Audio available to the MCU
 
 - ADC1 runs a continuous scan of ch10 (PC0 RX audio), ch11 (PC1 battery) and ch12 (PC2), DMA
