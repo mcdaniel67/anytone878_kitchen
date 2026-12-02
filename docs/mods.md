@@ -37,7 +37,7 @@ patches/mods/<name>/
 
 - **Firmware access by name.** `patches/mods/fw.h` declares firmware functions and globals; the
   builder resolves each name from `annotations/names.txt` / `globals.txt`. To use something new,
-  name it in Ghidra (`tools/ren.py`, `tools/glob.py`), then declare it in `fw.h`.
+  name it in Ghidra (`tools/ren.py`, `tools/globname.py`), then declare it in `fw.h`.
 - **State** goes in the mod's RAM slice: `MOD_RAM` … `MOD_RAM_END`, typically
   `#define S ((volatile struct state *)MOD_RAM)`. No writable C globals (the build refuses them).
   The slice isn't cleared at boot; initialise it yourself.

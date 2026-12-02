@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""glob.py : name/type RAM globals live (no service restart) and record them in annotations/globals.txt.
+"""globname.py : name/type RAM globals live (no service restart) and record them in annotations/globals.txt.
 
-  glob.py ADDR NAME [TYPE] [comment words...]   one global
-  glob.py < lines                               batch, same format as globals.txt ("addr name type # c")
-  glob.py --apply                               re-apply the whole globals.txt to the running project
+  globname.py ADDR NAME [TYPE] [comment words...]   one global
+  globname.py < lines                               batch, same format as globals.txt ("addr name type # c")
+  globname.py --apply                               re-apply the whole globals.txt to the running project
 
 TYPE: u8 u16 u32 ptr, T[N], or - (label only; default). An existing line for ADDR is replaced; a
 comment is kept unless a new one is given. New addresses go under "# --- unsorted" at the end;
@@ -16,7 +16,7 @@ import gh
 import hcfg
 
 PATH = hcfg.ROOT / "annotations/globals.txt"
-SECTION = "# --- unsorted (tools/glob.py)"
+SECTION = "# --- unsorted (tools/globname.py)"
 
 
 def fmt(a, name, typ, comment):

@@ -43,5 +43,5 @@ status`) and do only what's missing. `docs/setup.md` "Requirements" and "Setup" 
   check the frequency, the repeater offset and the channel mode.
 - Don't send keys or retune while the owner may be using the radio. RAM pokes are temporary;
   NAND writes are not.
-- Name what you learn as you go (`tools/ren.py`, `tools/glob.py`; see OVERVIEW). `annotations/`
+- Name what you learn as you go (`tools/ren.py`, `tools/globname.py`; see OVERVIEW). `annotations/`
   is shared with collaborators.

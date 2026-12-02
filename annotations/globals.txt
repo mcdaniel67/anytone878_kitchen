@@ -110,7 +110,7 @@
 20000178 tim6_audio_mode        u8     # 1 tone sampling, 2 9.02 kHz 8-bit capture, 3 11.2 kHz zero-cross periods
 200027A0 audio_sample8_buf      -
 2000240A audio_zc_periods       u8[32]
-# --- unsorted (tools/glob.py)
+# --- unsorted (tools/globname.py)
 200001B1 rf_tx_active           u8     # set at TX start (rf_cmd_apply_hi, rf_tx_aprs_afsk, PC quiesce); TIM6 ISR idles while set
 200001B4 key_fn_table           ptr[112] # PF/P key function dispatch (RAM .data), docs/ui.md §7a: [0..56] = function ID (= PF name list index, descriptor 0x080A6758) handlers key_pf_*; [57+id] = key-release handler for momentary IDs (pf_function_is_momentary: 9/12/18/46); unused -> key_pf_nop. 47 BHT On/Off is a no-op without the BT board
 2000A88E afsk_pwm_buf           u16[128] # TIM4 CCR4 DMA double buffer (DMA1 ch7, HT/TC refill); 64 samples = 1 bit at 76.8 kHz

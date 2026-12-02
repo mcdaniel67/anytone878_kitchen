@@ -7,7 +7,7 @@ Prints, for each TARGET (hex address or function name):
   globals        RAM/peripheral addresses touched by it, with name (or g_xxxxxxxx) and access kinds
   decompile      the function itself, then every unnamed callee down to DEPTH (default 1),
                  each capped at LINES lines (default 60; the target itself at 4×LINES); literal-pool DAT_ resolved as in decr.py
--q skips the decompiles (summary only). Name what you learn with ren.py / glob.py."""
+-q skips the decompiles (summary only). Name what you learn with ren.py / globname.py."""
 import collections
 import sys
 
