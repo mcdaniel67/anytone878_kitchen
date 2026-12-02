@@ -110,7 +110,9 @@ def test(e, m, fw):
     e.stub(fw["app_event_post"], lambda e: events.append(e.arg(0)))
     e.stub(fw["menu_goto_node"], lambda e: gotos.append((e.arg(0), e.arg(1))))
     e.stub(fw["usb_cdc_rx_arm"], lambda e: arms.append(e.arg(0)))
-    e.stub(fw["usb_ep_tx_start"], lambda e: sent.append(e.read(e.arg(2), e.arg(3))) or e.w8(fw["usb_tx_done"], 1))
+    usb_completes = [1]                           # 0: the host never collects IN packets (port not open)
+    e.stub(fw["usb_ep_tx_start"], lambda e: sent.append(e.read(e.arg(2), e.arg(3))) or
+           (e.w8(fw["usb_tx_done"], 1) if usb_completes[0] else None))
     e.stub(fw["radio_quiesce_for_pc"], lambda e: None)
     bt = [0]
     e.stub(fw["bt_board_present"], lambda e: bt[0])
@@ -263,6 +265,10 @@ def test(e, m, fw):
     e.stub(fw["bt_queue_cmd"], lambda e: queued.append((e.arg(0), e.read(e.arg(1), e.arg(2)),
                                                         e.read(e.arg(3), e.r32(e.u.reg_read(UC_ARM_REG_SP))))))
     RXB = fw["bt_rxbuf"]
+    sem_free = [1]
+    e.w32(fw["bt_q_sem"], 0x20012000)
+    e.stub(fw["OSSemAccept"], lambda e: sem_free[0])
+    e.stub(fw["OSSemPost"], lambda e: None)
 
     def uart(data):                               # what UART4_IRQHandler does per byte
         e.w8(fw["bt_rx_len"], 0)
@@ -327,6 +333,10 @@ def test(e, m, fw):
             e.call(s["tnc_p3"])
             assert len(queued) == n
             e.w8(fw["bt_q_count"], 0)
+            sem_free[0] = 0                       # queue semaphore held elsewhere: p3 must not pend it
+            e.call(s["tnc_p3"])
+            assert len(queued) == n
+            sem_free[0] = 1
             e.call(s["tnc_p3"])
     for _ in range(20):
         e.call(s["tnc_p3"])
@@ -337,6 +347,24 @@ def test(e, m, fw):
     assert max(3 + len(q[1]) + 2 + len(q[2]) + 2 for q in queued) <= 40
     assert unkiss(b"".join(q[2][1:] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
     e.w8(fw["usb_dev_state"], 3)
+
+    # --- USB connected but nobody reading (IN never collected): drop for USB, never re-start the endpoint
+    usb_completes[0] = 0                          # (re-stubbing would hook the address twice)
+    e.w8(fw["usb_tx_done"], 1)
+    sent.clear()
+    audio = [0.0] * 960 + A.modulate(f1, 9600, amp=0.45, noise=0.03) + [0.0] * 1500
+    for i, v in enumerate(audio):
+        e.w16(fw["adc_pc0_rx_audio"], min(255, max(0, int(128 + 120 * v))) << 4)
+        e.run_from(0x08004A4C, regs=dict(r0=5), stack=(0x4444, 0x08000101))
+        if i % 96 == 95:
+            e.call(s["aprs_p14"])
+            e.call(s["tnc_p3"])
+    for _ in range(60):
+        e.call(s["tnc_p3"])
+    assert len(sent) == 1, "one IN packet, then no transfer on the busy endpoint: %r" % sent
+    assert e.r16(tn() + 26) == 0, "frame released after the USB wait (klen)"
+    usb_completes[0] = 1
+    e.w8(fw["usb_tx_done"], 1)
 
     # --- menu icon: stock draw first, then our 16x16 over our row's slot (both backgrounds); others untouched
     import modemu
@@ -421,4 +449,4 @@ def test(e, m, fw):
     e.call(s["tnc_rx_arm"], HANDLE)
     assert arms == [HANDLE] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), RX->KISS (escapes, 300 B frame), " \
-        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (K chunks via the real UART4 parser -> air, PTT-accessory byte blanked, accessory untouched, RX -> queued K chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
+        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (K chunks via the real UART4 parser -> air, PTT-accessory byte blanked, accessory untouched, RX -> queued K chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"

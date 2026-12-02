@@ -76,6 +76,7 @@
 20000eb2 bt_q_count             u8     # queued module commands not yet sent by p4 (bt_queue_send_next)
 20000eb3 bt_rx_hold             u8     # !=0: bt_uart4_rx_byte drops bytes (set while a frame is processed)
 20000edc bt_module_ok           u8     # bt_board_probe got an answer
+20000ee8 bt_q_sem               ptr    # OS_EVENT* guarding the bt_queue_cmd queue (bt_queue_cmd, FUN_08073108 pend it; forever)
 20000f31 bt_data_len            u8     # +DATA:/+ADATA: payload length (decimal digits parsed by bt_data_len_step)
 20000f41 bt_data_hdr            u8     # +DATA:/+ADATA: header length = payload offset in bt_rxbuf (13 for "+DATA:00,NN\r\n")
 20000f48 aprs_board_present     u8     # probe reply starts "APRS"; unhides Ana APRS Info / APRS Receive menus

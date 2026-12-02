@@ -72,6 +72,8 @@ extern volatile uint8_t  bt_rxbuf[200];
 extern volatile uint8_t  bt_data_len;          /* +DATA: payload length */
 extern volatile uint8_t  bt_data_hdr;          /* +DATA: payload offset in bt_rxbuf */
 extern volatile uint8_t  bt_q_count;           /* module commands queued, not yet sent */
+extern void *volatile bt_q_sem;               /* OS_EVENT* bt_queue_cmd pends (no timeout) */
+uint32_t OSSemAccept(void *sem);                /* non-blocking: count before the take, 0 = busy */
 void bt_parse_at_response(void);
 void bt_queue_cmd(uint32_t type, const char *cmd, uint32_t cmd_len, const uint8_t *payload, uint32_t payload_len);
 

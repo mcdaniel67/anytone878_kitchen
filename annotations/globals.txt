@@ -187,3 +187,4 @@
 20000EB1 bt_q_head              u8     # bt_queue_cmd ring (30 slots) head
 20000EB2 bt_q_count             u8     # queued module commands not yet sent by p4 (bt_queue_send_next)
 20000EB0 bt_rx_byte             u8     # last UART4 byte (UART4_IRQHandler; also stored at bt_rxbuf[bt_rx_len])
+20000EE8 bt_q_sem               ptr    # OS_EVENT* guarding the bt_queue_cmd queue (bt_queue_cmd, FUN_08073108 pend it; forever)

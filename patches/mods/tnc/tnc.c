@@ -335,8 +335,15 @@ static void usb_out(struct tnc *t)
         t->need_usb = 0;
         return;
     }
-    if (!usb_tx_done && ++t->usb_wait < USB_WAIT)
+    if (!usb_tx_done) {                     /* previous IN packet not collected: nobody reading? */
+        if (++t->usb_wait >= USB_WAIT) {    /* give up on this frame for USB; never start a transfer */
+            t->usb_wait = 0;                /* on a busy endpoint (it jams the port, debug replies too) */
+            t->kph = 0;
+            t->need_usb = 0;
+            t->rx_drop++;
+        }
         return;
+    }
     t->usb_wait = 0;
     uint8_t c[64];
     uint32_t k = 0, done = 0;
@@ -373,8 +380,12 @@ static void ble_out(struct tnc *t)
         t->need_ble = 0;
         return;
     }
-    if (bt_q_count)
+    void *sem = bt_q_sem;
+    if (bt_q_count || !sem)
         return;
+    if (!OSSemAccept(sem))                  /* bt_queue_cmd pends this with no timeout: only call it */
+        return;                             /* when it's free (p3 must never block: it serves USB) */
+    OSSemPost(sem);
     uint8_t c[BLE_PAYLOAD + 2];
     uint32_t k = 0, done = 0;
     c[k++] = 'K';
