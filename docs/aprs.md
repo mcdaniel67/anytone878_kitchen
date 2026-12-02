@@ -102,8 +102,15 @@ With Bluetooth on (`radio_settings[0xB1]` = 1, then `bt_power_apply`), the APRS/
 | `9e5d1e47-5c13-43a0-8635-82ad38a1386f` | `e3dd50bf…` write/notify/indicate, `92e86c7a…` write, `347f7608…` read | vendor (likely module OTA): untouched |
 
 Stock routes `+DATA:00,` lines to `bt_parse_ptt_key` (the BT PTT accessory); `+ADATA:<len>\r`
-(`FUN_08075008`/`FUN_08075058` length parser) payloads are checked for `HOST` / `PTT`. Not yet
-known: how the MCU sends bytes back out `ffe2` (module command for data TX), and what `HOST` does.
+(`FUN_08075008`/`FUN_08075058` length parser) payloads are checked for `HOST` / `PTT`.
+
+**MCU → phone works:** UART4 `AT+DATA=00,05\r\nhello` → module `OK`, and `hello` arrives as an
+`ffe2` notification (tested from wintermute's BlueZ, 2026-12-02). The length is 2-digit decimal;
+`AT+DATA=00,5`, `AT+ADATA=00,…` and a missing payload get no answer, `AT+DATA=01,…` gets
+`+ERROR:1`. `AT+VER?` → `+VER:APRSV103ET12_AQQX_V10036`; `AT+CONN?` → `+CONN:<peer addr
+reversed>,HOSTDEVICE`. Stock sends module commands through a 30-slot queue (`FUN_08072bdc`: type,
+text, payload → p4 `bt_send_at` puts `AT+<text>\r\n<payload>` and, for type 0x1B, another `\r\n`
+on the wire); stock itself only uses `ADATA=01,…` (`+RADIO OK`, `+SPK:x`), never link 00.
 
 ## Audio available to the MCU
 
