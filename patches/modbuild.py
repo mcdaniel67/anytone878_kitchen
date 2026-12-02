@@ -72,7 +72,7 @@ MODEL, PREFIX = "uv", "D878UV_V4.00_base"
 CFLAGS = ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os",
           "-ffreestanding", "-fno-builtin", "-fomit-frame-pointer", "-nostdlib", "-fno-common", "-fno-pic",
           "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-fno-exceptions",
-          "-Wall", "-Wextra", "-Werror", "-std=c11"]
+          "-Wall", "-Wextra", "-Werror", "-Wno-unknown-warning-option", "-Wno-unterminated-string-initialization", "-std=c11"]
 
 
 def sha(b):

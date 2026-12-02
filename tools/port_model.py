@@ -188,7 +188,24 @@ def port_addr(addr, model, amap=None, bodies=None):
             if e not in amap:
                 raise KeyError(f"{addr:#x}: containing function {e:#x} has no unique match in {model}")
             return amap[e] + (addr - e)
-    raise KeyError(f"{addr:#x}: not inside any known function")
+    # Not in a named function (Ghidra found code the annotations don't list): try the deltas of the
+    # nearest matched functions on either side; accept one only if the 64 bytes around the address
+    # disassemble to the same normalized instructions in both images, and no other delta does.
+    below = max((e for e in amap if e <= addr), default=None)
+    above = min((e for e in amap if e > addr), default=None)
+    deltas = {amap[e] - e for e in (below, above) if e is not None}
+    uv, other = hcfg.load_fw("uv"), hcfg.load_fw(model)
+    hits = []
+    for d in deltas:
+        for lo in (addr - 32, addr - 30, addr - 28, addr):      # a window start that decodes cleanly
+            a, b = norm(uv, lo, 64), norm(other, lo + d, 64)
+            if a and b and a[0] == b[0]:
+                hits.append(d)
+                break
+    if len(hits) == 1:
+        return addr + hits[0]
+    raise KeyError(f"{addr:#x}: not inside any known function, and neighbour deltas "
+                   f"{sorted(hex(d) for d in deltas)} gave {len(hits)} code matches")
 
 
 def main():
