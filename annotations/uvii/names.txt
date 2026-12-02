@@ -508,6 +508,12 @@
 08062d4e powersave_step
 08062ede rf_freq_select_active
 0806310a sides_reload_freqs
+080641a4 scan_stop_dwell
+0806420a scan_start
+080643a0 zone_find_last_active
+080643d4 scan_jump_last_active
+08064578 scan_sq_activity
+080655a0 scan_exit
 08066a14 evt_dequeue
 08066a44 evt_enqueue
 08066af4 dmr_bb_cmd_dequeue

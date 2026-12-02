@@ -9,6 +9,9 @@
 200001b0 key_code               u8
 200001b1 rf_tx_active           u8     # set at TX start (rf_cmd_apply_hi, rf_tx_aprs_afsk, PC quiesce); TIM6 ISR idles while set
 200001b4 key_fn_table           ptr[112] # PF/P key function dispatch (RAM .data), docs/ui.md §7a: [0..56] = function ID (= PF name list index, descriptor 0x080A6758) handlers key_pf_*; [57+id] = key-release handler for momentary IDs (pf_function_is_momentary: 9/12/18/46); unused -> key_pf_nop. 47 BHT On/Off is a no-op without the BT board
+200003a4 scan_idx               u8     # current scan list member index (0x32 = the zone's selected channel)
+200003a5 zone_pos_a             u8     # side A: position of the selected channel in zone_a_chans
+200003a6 zone_pos_b             u8     # side B: position of the selected channel in zone_b_chans
 200003b4 tx_freq_10hz           u32
 200003b8 tx_freq_a              u32    # MAIN side TX incl. repeater offset, 10 Hz units
 200003bc tx_freq_b              u32    # SUB side TX, 10 Hz units
@@ -48,6 +51,9 @@
 20000be8 ui_event_sem           ptr    # OS_EVENT*: serialises task_p10 key handling and task_p11 event handling
 20000c0c at1846_reg1f_shadow    u16    # copy of AT1846S reg 0x1F (chip GPIO pins): [9:8] VHF front end, [1:0] UHF front end (11 on, 10 off); at1846_*_frontend_set
 20000c10 at1846_bus_sem         ptr    # OS_EVENT* semaphore guarding the AT1846S bus (rf_*_frontend_set wrappers); debug-channel calls bypass it
+20000c98 scan_last_active_ch    u16    # channel number whose analog squelch last opened during a channel scan (scan_sq_activity); 0xFF = none (scan_start). scan_jump_last_active goes there
+20000c9c scan_parked            u8     # 1 = channel scan parked on activity (dwell)
+20000c9d scan_state             u8     # 0 off, 1 (radio_settings[0x1E] set: FM scan), 2 channel scan, 4 special exit; scan_exit / scan_stop_dwell clear it
 20000cb5 powersave_active       u8     # set while powersave_sleep runs
 20000cb6 powersave_hold         u16    # countdown that keeps the radio awake (PC traffic sets 500)
 20000cb8 rf_side                u8     # side the RF is on now (0 A, 1 B); rx/tx_freq_10hz follow it
@@ -113,6 +119,8 @@
 20001354 usb_rx_pending_len     u16    # length of the OUT packet in pc_buf, set by usb_cdc_out_done_cb (USB IRQ), cleared by usb_pc_link_step when taken
 2000240a audio_zc_periods       u8[32]
 200027a0 audio_sample8_buf      -
+20003e94 zone_a_chans           u16[250] # side A zone's member channel numbers (radio_settings[0x1F] zone), indexed by zone_pos_a
+20004088 zone_b_chans           u16[250] # side B zone's member channel numbers (radio_settings[0x20] zone), indexed by zone_pos_b
 200049b8 chan_rec_a             u8[128] # side A channel/VFO record (codeplug channel format; VFO A = channel 4000 @ NAND 0xFC0800, 2nd half @ +0x2000): +0 RX BCD 10 Hz, +4 TX offset BCD, +8 sign/bw/power/type
 20004a38 chan_rec_b             u8[128] # side B record (VFO B = channel 4001 @ NAND 0xFC0840)
 2000507c nand_page_buf          u8[2048]
@@ -127,6 +135,7 @@
 200080d0 menu_path_count        u32[20]
 20008120 menu_path_node         u8[20]
 20008134 radio_settings         u8[256]  # mirror of codeplug 0x02500000 (anytone-flash-tools map): +3 auto shutdown, +5 lang, +0x0B power save (0 off, 1 = 1:1, 2 = 2:1), +0x10..0x14 PF key funcs, +0x15/+0x16 VF/MR A/B (1 = VFO), +0x2C main side (0 A, 1 B), +0x2D sub channel (dual watch) on
+20008bb0 scan_member_ch         u16[50] # current scan list's member channel numbers, 0xFFFF terminated
 2000a112 rf_tune_cal_uhf        u16[13] # RX tracking-filter PWM (TIM3 CCR1) at 400..520 MHz, 10 MHz steps; rf_frontend_tune_from_tables interpolates per 1 MHz
 2000a130 rf_tune_cal_vhf        u16[39] # same, 136..174 MHz in 1 MHz steps (interpolated per 0.1 MHz)
 2000a17e rf_tune_cal_220        u16[6]  # same, 220..225 MHz in 1 MHz steps

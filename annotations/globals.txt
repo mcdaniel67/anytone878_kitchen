@@ -173,3 +173,12 @@
 20000984 menu_icon_shift        u8     # top-menu icon index +1 for IDs >= 8 when set (renderer FUN_08035114)
 20000960 lcd_round_flags        u8     # corner-rounding flags for lcd_fill_rect_rounded (icon row draw)
 20001328 OSTime                 u32    # uC/OS tick counter (5 ms), 0 at boot
+20000C98 scan_last_active_ch    u16    # channel number whose analog squelch last opened during a channel scan (scan_sq_activity); 0xFF = none (scan_start). scan_jump_last_active goes there
+20000C9C scan_parked            u8     # 1 = channel scan parked on activity (dwell)
+20000C9D scan_state             u8     # 0 off, 1 (radio_settings[0x1E] set: FM scan), 2 channel scan, 4 special exit; scan_exit / scan_stop_dwell clear it
+200003A4 scan_idx               u8     # current scan list member index (0x32 = the zone's selected channel)
+20008A74 scan_member_ch         u16[50] # current scan list's member channel numbers, 0xFFFF terminated
+20003E94 zone_a_chans           u16[250] # side A zone's member channel numbers (radio_settings[0x1F] zone), indexed by zone_pos_a
+20004088 zone_b_chans           u16[250] # side B zone's member channel numbers (radio_settings[0x20] zone), indexed by zone_pos_b
+200003A5 zone_pos_a             u8     # side A: position of the selected channel in zone_a_chans
+200003A6 zone_pos_b             u8     # side B: position of the selected channel in zone_b_chans

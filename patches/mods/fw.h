@@ -67,6 +67,19 @@ void at1846_uhf_frontend_set(int on);
 void at1846_profile_analog(void);                  /* unlocked: 12.5 kHz analog register profile, incl. page 1 (0x7F) */
 void sides_reload_freqs(void);
 void chan_apply(void);
+/* --- channel scan (scanstay) --- */
+extern volatile uint8_t  scan_state;           /* 0 off, 2 channel scan */
+extern volatile uint8_t  scan_parked;          /* 1 = dwelling on activity */
+extern volatile uint8_t  scan_idx;             /* scan_member_ch index; 0x32 = zone's selected channel */
+extern volatile uint16_t scan_last_active_ch;  /* 0xFF = none */
+extern volatile uint16_t scan_member_ch[50];
+extern volatile uint16_t zone_a_chans[250];
+extern volatile uint16_t zone_b_chans[250];
+extern volatile uint8_t  zone_pos_a;
+extern volatile uint8_t  zone_pos_b;
+void scan_exit(void);
+void scan_jump_last_active(void);
+
 void settings_save_nand(void);                     /* radio_settings[0..0xEF] (+ zone channels) -> NAND 0x2500000 A/B */
 void chan_rec_save_current(void);                  /* cur_chan_rec -> NAND (VFO block or its memory channel) */
 void rf_cmd_post(uint32_t cmd);
