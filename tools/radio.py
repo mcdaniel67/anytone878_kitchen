@@ -40,6 +40,9 @@ class Radio:
             if os.access(port, os.R_OK | os.W_OK): break
             time.sleep(1)
         self.s = serial.Serial(port, 115200, timeout=timeout)
+        # In TNC mode a KISS frame can sit in the radio's IN endpoint while nobody has the port open;
+        # it arrives a moment after the open, so wait for it before discarding the input.
+        time.sleep(0.1)
         self.s.reset_input_buffer()
         self.in_session = False
 
@@ -107,8 +110,12 @@ class Radio:
         while n:
             k = min(n, 240)
             req = bytes([0xD0, 0x64, k, 0]) + struct.pack("<I", addr)
-            r = self.xfer(req, 5 + k)
-            if len(r) != 5 + k or r[0] != 0xD0 or r[1] != k or sum(r[:4 + k]) & 0xFF != r[4 + k]:
+            for attempt in range(3):           # a stale KISS packet (TNC mode) can eat one reply
+                r = self.xfer(req, 5 + k)
+                if len(r) == 5 + k and r[0] == 0xD0 and r[1] == k and sum(r[:4 + k]) & 0xFF == r[4 + k]:
+                    break
+                time.sleep(0.05)
+            else:
                 raise IOError("peek %08x: bad reply %r (debug firmware not running?)" % (addr, r[:16]))
             out += r[4:4 + k]
             addr += k; n -= k
