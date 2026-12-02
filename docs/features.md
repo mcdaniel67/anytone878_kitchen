@@ -71,6 +71,11 @@ TNC mode is on, a Bluetooth PTT button doesn't work (its messages arrive on the 
 treated as KISS, so packet text can never key the radio). APRSdroid's stock Bluetooth mode (classic
 SPP) can't connect.
 
+On a PC, `tools/ble_kiss_bridge.py` (system python: BlueZ over D-Bus) serves the BLE TNC as KISS
+over TCP on 127.0.0.1:8001, for any KISS-over-TCP client, e.g. APRSdroid in the Android emulator
+("TCP/IP" TNC, server `10.0.2.2:8001`). APRSdroid on a phone talks BLE directly with the
+`ble-uart-profiles` patch (NA7Q fork; it picks the board's `ffe1` layout and caps writes at 99 bytes).
+
 Turn the radio's own APRS beacon off (Auto TX interval Off) when an app does your beacons: otherwise both
 beacon, and with no GPS fix and Fixed Location on, the stock one sends the codeplug's placeholder position.
 
