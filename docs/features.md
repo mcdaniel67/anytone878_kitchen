@@ -25,10 +25,19 @@ clockwise moves down, counter-clockwise moves up. Everywhere else the knob does 
 always did (channel/VFO steps in standby, cursor in the scope). Nothing to set up on the radio. To flip the direction,
 swap `KEY_DOWN`/`KEY_UP` in `patches/mods/knobmenu/knobmenu.c`.
 
+## Scan stays where the action is
+
+Build `scanstay` into your image (it combines with everything). During a channel scan, stopping it with
+Exit, the Scan key again, a long Up/Down or most other keys now leaves you on the last channel that had
+activity, or on the channel it's parked on right now (analog or DMR), instead of jumping back to the
+channel you started from. If that channel lives in another zone, the radio switches zone. If nothing was
+heard all scan, you go back to your start channel as before. PTT still does whatever the scan list's
+Revert Channel says (talkback). Stock V4.00 already did this for Menu/OK only.
+
 ## KISS TNC
 
 Build the `tnc` mod instead of `aprs_rx` (it includes the APRS decoder, so the two are either/or):
-`patches/modbuild.py tnc scope knobmenu selfflash`, then flash it. A new last row appears in the
+`patches/modbuild.py tnc scope knobmenu selfflash`, then flash it (on a D878UVII, `--model uvii --region N`, and leave `scope` out: the two don't fit its RAM together). A new last row appears in the
 main menu, **TNC Mode: Off** (with its own icon); press Enter to toggle it. While it's on, a red
 **TNC** shows in the top status row. Turning it on switches dual watch off and makes the main channel
 analog (a DMR channel or VFO keeps its frequency); turning it off puts both back exactly as they were.
@@ -50,6 +59,19 @@ included.
   purpose, since apps send it when they close.
 - The CPS programming software doesn't work while TNC mode is on. The debug channel (`radio.py`,
   `flash.py`) does, but only one program can have the port open at a time.
+
+### Over Bluetooth (radios with the APRS/BT board)
+
+With Bluetooth on (Menu → Settings → Bluetooth) the board's module shows up as a BLE device named
+`ELET_AGHF_LE…` (no pairing). In TNC mode it's a second KISS port: a BLE client writes to
+characteristic `ffe3` of service `ffe1` and gets notifications on `ffe2`. Every payload starts with
+one tag byte, `K`, followed by KISS bytes (≤ 19 per write); the radio's notifications use the same
+format (≤ 20 bytes each). The radio only sends to the phone while it has heard from it in the last 90 s,
+so clients send `K C0 C0` every ~20 s as a keepalive. USB and BLE share one KISS decoder, so use one at
+a time. There's no phone app yet; APRSdroid's stock Bluetooth mode (classic SPP) can't connect.
+
+Turn the radio's own APRS beacon off (Auto TX interval Off) when an app does your beacons: otherwise both
+beacon, and with no GPS fix and Fixed Location on, the stock one sends the codeplug's placeholder position.
 
 `tools/kiss.py` drives it without touching the radio: `on` (enter TNC mode over USB), `off`,
 `status` (mode, counters, last TX frequency), `listen [seconds]` (received frames in TNC2 format),
