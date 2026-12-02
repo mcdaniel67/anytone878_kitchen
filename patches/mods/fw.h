@@ -67,6 +67,14 @@ void at1846_uhf_frontend_set(int on);
 void at1846_profile_analog(void);                  /* unlocked: 12.5 kHz analog register profile, incl. page 1 (0x7F) */
 void sides_reload_freqs(void);
 void chan_apply(void);
+/* --- Bluetooth module (UART4; docs/aprs.md "BLE data pipe") --- */
+extern volatile uint8_t  bt_rxbuf[200];
+extern volatile uint8_t  bt_data_len;          /* +DATA: payload length */
+extern volatile uint8_t  bt_data_hdr;          /* +DATA: payload offset in bt_rxbuf */
+extern volatile uint8_t  bt_q_count;           /* module commands queued, not yet sent */
+void bt_parse_at_response(void);
+void bt_queue_cmd(uint32_t type, const char *cmd, uint32_t cmd_len, const uint8_t *payload, uint32_t payload_len);
+
 /* --- channel scan (scanstay) --- */
 extern volatile uint8_t  scan_state;           /* 0 off, 2 channel scan */
 extern volatile uint8_t  scan_parked;          /* 1 = dwelling on activity */

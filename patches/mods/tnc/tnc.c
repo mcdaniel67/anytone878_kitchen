@@ -20,6 +20,16 @@
  *        (exact D0/D1/D2 packets, served by the baseline before us) keeps working.
  *   Exit KISS SetHardware (cmd 6) with payload "EXIT": C0 06 45 58 49 54 C0. Return (0xFF) is
  *        ignored on purpose: apps send it when they close.
+ *   BLE  the APRS/BT board's module is a transparent BLE pipe (service ffe1: phone writes ffe3,
+ *        reads ffe2 notifications; docs/aprs.md "BLE data pipe"). Every BLE payload carries a tag
+ *        byte: 'K' = KISS bytes follow. Phone -> radio: the module sends "+DATA:00,NN\r\n" + payload
+ *        on UART4; tnc_bt_frame (UART4 ISR, in place of the length parser's bt_parse_at_response)
+ *        copies 'K' payloads into a ring that p3 feeds to the same KISS decoder as USB, and blanks
+ *        the byte the BT PTT accessory parser matches ("+PTT=P" at payload[2]), so KISS text can never
+ *        key the radio. Radio -> phone: while a phone has sent anything in the last BLE_IDLE (the
+ *        app sends 'K' C0 C0 as a keepalive), received frames also go out as 'K' + KISS chunks
+ *        through the stock module command queue (bt_queue_cmd: "AT+DATA=00,NN\r\n" + payload).
+ *        Only in TNC mode; one host at a time (USB and BLE share the decoder).
  *
  * Hooks (mod.py): usb_pc_link_step's re-arm (tnc_rx_arm: consumes the packet and re-arms only when
  * the decoder can take more, so the host is flow-controlled by NAKs while a frame waits for the
@@ -46,6 +56,9 @@ static void tnc_on_frame(const uint8_t *buf, uint32_t n);
 #define USB_WAIT     20u                    /* p3 loops to wait for the previous IN packet */
 #define NROWS 16u
 #define BOOT_LOOPS   100u                   /* p3 loops after boot before a saved TNC mode is restored */
+#define BRING        512u                   /* BLE -> KISS input ring (power of two) */
+#define BLE_IDLE     9000u                  /* p3 loops (90 s) without BLE input: stop sending to the phone */
+#define BLE_CHUNK    60u                    /* KISS bytes per BLE payload (+ tag byte; 2-digit length) */
 
 enum { T_IDLE, T_READY, T_KEYED, T_SENDING };
 enum { K_HUNT, K_CMD, K_DATA, K_HW, K_PARAM, K_SKIP };
@@ -71,6 +84,15 @@ struct tnc {
     uint8_t  txbuf[TXMAX];
     uint8_t  kraw[MAXF];
     uint32_t ostime;                        /* OSTime at the last p3 step: going backwards = reboot */
+    /* BLE (appended: the tests address the fields above by offset) */
+    volatile uint16_t bhead;                /* ring write index: UART4 ISR */
+    uint16_t btail;                         /* ring read index: p3 */
+    volatile uint32_t ble_last;             /* t->loops at the last BLE payload */
+    volatile uint8_t ble_seen;
+    uint8_t  need_usb, need_ble, bph;       /* kraw still owed to USB / BLE; BLE output phase */
+    uint16_t bpos;
+    uint32_t ble_rx, ble_tx, ble_drop;
+    uint8_t  bring[BRING];
 };
 #define TOFF ((sizeof(struct state) + 7u) & ~7u)
 #define TN ((struct tnc *)(MOD_RAM + TOFF))
@@ -100,12 +122,18 @@ static int tnc_demod_on(void)
     return aprs_channel() || (T()->on && !chan_is_digital());
 }
 
+static uint32_t ble_active(struct tnc *t)
+{
+    return t->ble_seen && t->loops - t->ble_last < BLE_IDLE;
+}
+
 static void tnc_on_frame(const uint8_t *buf, uint32_t n)       /* p14 */
 {
     struct tnc *t = T();
     if (!t->on || n < 3)
         return;
-    if (t->klen || usb_dev_state != 3) {
+    uint32_t usb = usb_dev_state == 3, ble = ble_active(t);
+    if (t->klen || (!usb && !ble)) {
         t->rx_drop++;
         return;
     }
@@ -114,6 +142,10 @@ static void tnc_on_frame(const uint8_t *buf, uint32_t n)       /* p14 */
         t->kraw[i] = buf[i];
     t->kpos = 0;
     t->kph = 0;
+    t->bpos = 0;
+    t->bph = 0;
+    t->need_usb = (uint8_t)usb;
+    t->need_ble = (uint8_t)ble;
     t->rx_frames++;
     t->klen = (uint16_t)n;                  /* hand-over to p3: written last */
 }
@@ -294,13 +326,11 @@ void tnc_rx_arm(void *h)
         usb_cdc_rx_arm(h);                  /* else: the host waits (NAK) until the frame is sent */
 }
 
-static void kiss_out(struct tnc *t)
+static void usb_out(struct tnc *t)
 {
     uint32_t n = t->klen;
-    if (!n)
-        return;
     if (usb_dev_state != 3) {
-        t->klen = 0;
+        t->need_usb = 0;
         return;
     }
     if (!usb_tx_done && ++t->usb_wait < USB_WAIT)
@@ -328,8 +358,104 @@ static void kiss_out(struct tnc *t)
     usb_ep_tx_start(usb_cdc_handle, 0x81, c, k);
     if (done) {
         t->kph = 0;
-        t->klen = 0;
+        t->need_usb = 0;
     }
+}
+
+/* One 'K' + KISS chunk per p3 step, through the stock module queue once it's empty (its payload
+ * ring is only 128 bytes, shared by every queued command). */
+static void ble_out(struct tnc *t)
+{
+    uint32_t n = t->klen;
+    if (!ble_active(t)) {
+        t->need_ble = 0;
+        return;
+    }
+    if (bt_q_count)
+        return;
+    uint8_t c[BLE_CHUNK + 4];
+    uint32_t k = 0, done = 0;
+    c[k++] = 'K';
+    if (t->bph == 0) {
+        c[k++] = FEND; c[k++] = 0; t->bph = 1; t->bpos = 0;
+    }
+    while (t->bph == 1 && k < BLE_CHUNK) {
+        uint32_t b = t->kraw[t->bpos++];
+        if (b == FEND) { c[k++] = FESC; c[k++] = TFEND; }
+        else if (b == FESC) { c[k++] = FESC; c[k++] = TFESC; }
+        else c[k++] = (uint8_t)b;
+        if (t->bpos >= n)
+            t->bph = 2;
+    }
+    if (t->bph == 2 && k <= BLE_CHUNK) {
+        c[k++] = FEND;
+        done = 1;
+    }
+    char cmd[10] = { 'D', 'A', 'T', 'A', '=', '0', '0', ',', (char)('0' + k / 10), (char)('0' + k % 10) };
+    bt_queue_cmd(0x1B, cmd, sizeof cmd, c, k);
+    if (done) {
+        t->bph = 0;
+        t->need_ble = 0;
+        t->ble_tx++;
+    }
+}
+
+static void kiss_out(struct tnc *t)
+{
+    if (!t->klen)
+        return;
+    if (t->need_usb)
+        usb_out(t);
+    if (t->need_ble)
+        ble_out(t);
+    if (!t->need_usb && !t->need_ble)
+        t->klen = 0;
+}
+
+/* BLE ring -> KISS decoder, like drain() for USB (never while a USB packet is half decoded). */
+static void ble_drain(struct tnc *t)
+{
+    while (t->on && t->tstate == T_IDLE && !t->rlen) {
+        uint32_t h = t->bhead, tl = t->btail;
+        if (h == tl)
+            return;
+        uint32_t i = tl & (BRING - 1u);
+        uint32_t seg = (uint16_t)(h - tl);
+        if (seg > BRING - i)
+            seg = BRING - i;
+        uint32_t k = kiss_feed(t, t->bring + i, seg);
+        t->btail = (uint16_t)(tl + k);
+    }
+    if (!t->on)
+        t->btail = t->bhead;
+}
+
+/* UART4 ISR: the length parser has a complete "+DATA:00,NN\r\n" frame in bt_rxbuf (call in place of
+ * bt_parse_at_response, which still runs). */
+void tnc_bt_frame(void)
+{
+    struct tnc *t = T();
+    volatile uint8_t *b = bt_rxbuf;
+    uint32_t h = bt_data_hdr, n = bt_data_len;
+    if (t->on && n >= 1 && h + n <= sizeof bt_rxbuf && b[0] == '+' && b[1] == 'D' && b[2] == 'A'
+        && b[3] == 'T' && b[4] == 'A' && b[5] == ':' && b[6] == '0' && b[7] == '0' && b[h] == 'K') {
+        uint32_t w = t->bhead;
+        for (uint32_t i = 1; i < n; i++) {
+            if ((uint16_t)(w - t->btail) >= BRING) {
+                t->ble_drop++;
+                break;
+            }
+            t->bring[w & (BRING - 1u)] = b[h + i];
+            w++;
+        }
+        t->bhead = (uint16_t)w;
+        t->ble_last = t->loops;
+        t->ble_seen = 1;
+        t->ble_rx++;
+        if (h + 2 < sizeof bt_rxbuf)
+            b[h + 2] = 0;                   /* bt_parse_ptt_key compares "+PTT=P"/"+PTT=R"/"+KEY=" here */
+    }
+    bt_parse_at_response();
 }
 
 static uint32_t rnd(struct tnc *t)
@@ -421,6 +547,7 @@ void tnc_p3(void)
             tnc_mode_apply(t, want, 0);
     }
     kiss_out(t);
+    ble_drain(t);
     tx_step(t);
     radio_quiesce_for_pc();
 }

@@ -182,3 +182,8 @@
 20004088 zone_b_chans           u16[250] # side B zone's member channel numbers (radio_settings[0x20] zone), indexed by zone_pos_b
 200003A5 zone_pos_a             u8     # side A: position of the selected channel in zone_a_chans
 200003A6 zone_pos_b             u8     # side B: position of the selected channel in zone_b_chans
+20000F31 bt_data_len            u8     # +DATA:/+ADATA: payload length (decimal digits parsed by bt_data_len_step)
+20000F41 bt_data_hdr            u8     # +DATA:/+ADATA: header length = payload offset in bt_rxbuf (13 for "+DATA:00,NN\r\n")
+20000EB1 bt_q_head              u8     # bt_queue_cmd ring (30 slots) head
+20000EB2 bt_q_count             u8     # queued module commands not yet sent by p4 (bt_queue_send_next)
+20000EB0 bt_rx_byte             u8     # last UART4 byte (UART4_IRQHandler; also stored at bt_rxbuf[bt_rx_len])

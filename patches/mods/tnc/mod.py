@@ -1,4 +1,5 @@
-"""tnc: KISS TNC on the USB serial port (main menu "TNC Mode"), AFSK1200, full AX.25 (APRS, BBS).
+"""tnc: KISS TNC on the USB serial port and over BLE (APRS/BT board, 'K'-tagged payloads; main menu
+"TNC Mode"), AFSK1200, full AX.25 (APRS, BBS).
 Includes aprs_rx (same demod and hooks, so either/or with aprs_rx and capture). Exit from USB: C0 06 'EXIT' C0."""
 import importlib.util
 import struct
@@ -10,8 +11,8 @@ APRS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APRS)
 
 NAME = "tnc"
-VERSION = 1
-RAM = 2624
+VERSION = 2
+RAM = 3200
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
     dict(site=0x08081158, orig="17f054f9", asm="bl {tnc_rx_arm}",
@@ -30,6 +31,8 @@ HOOKS = APRS.HOOKS + [
          why="menu renderer, top menu, unselected row -> menu_icon_row"),
     dict(site=0x0803F8D8, orig="eff747fa", asm="bl {tnc_status_bar}",
          why="paint_standby -> status_bar_paint: red TNC in the status row while on"),
+    dict(site=0x0807518E, orig="fff789fc", asm="bl {tnc_bt_frame}",
+         why="UART4 ISR, bt_data_len_step -> bt_parse_at_response on a complete +DATA frame: BLE KISS input"),
 ]
 ICON = ["................", "...c.......c....", "..c..c.a.c..c...", ".c..c..a..c..c..",
         ".c..c..a..c..c..", ".c..c..a..c..c..", "..c..c.a.c..c...", "...c...a...c....",
@@ -253,6 +256,85 @@ def test(e, m, fw):
     assert e.r32(m["ram"] + e.read(m["ram"], m["ram_len"]).find(b"TNC1") + 68) == drops + 1
     e.w32(fw["tx_freq_a"], 14439000)
 
+    # --- BLE: 'K' payloads through the real UART4 receive path -> decoder -> air; RX frames -> phone
+    from unicorn.arm_const import UC_ARM_REG_SP
+    queued, parsed = [], []
+    e.stub(fw["bt_parse_at_response"], lambda e: parsed.append(1))
+    e.stub(fw["bt_queue_cmd"], lambda e: queued.append((e.arg(0), e.read(e.arg(1), e.arg(2)),
+                                                        e.read(e.arg(3), e.r32(e.u.reg_read(UC_ARM_REG_SP))))))
+    RXB = fw["bt_rxbuf"]
+
+    def uart(data):                               # what UART4_IRQHandler does per byte
+        e.w8(fw["bt_rx_len"], 0)
+        e.w8(fw["bt_rx_hold"], 0)
+        for c in data:
+            e.w8(fw["bt_rx_byte"], c)
+            e.w8(RXB + e.r8(fw["bt_rx_len"]), c)
+            e.call(fw["bt_uart4_rx_byte"])
+
+    def ble_write(payload):                       # the module: phone wrote payload to ffe3
+        parsed.clear()
+        uart(b"+DATA:00,%02d\r\n" % len(payload) + payload)
+        assert parsed == [1], "stock parser must still run once per frame"
+        assert e.r8(fw["bt_data_hdr"]) == 13 and e.r8(fw["bt_data_len"]) == len(payload)
+
+    def air_one():
+        for _ in range(400):
+            e.call(s["tnc_p3"])
+            if 0x16 in posts:
+                break
+        assert 0x16 in posts, "BLE frame never keyed"
+        posts.clear()
+        e.w8(fw["sig_seq_state"], 14)
+        e.call(fw["aprs_tx_frame_prepare"])
+        e.call(fw["afsk_state_reset"])
+        bits = []
+        for _ in range(20000):
+            if e.r8(fw["afsk_tx_done"]):
+                break
+            e.call(fw["afsk_next_bit"])
+            bits.append(e.r8(BIT))
+            e.call(fw["afsk_bit_advance"])
+        e.w8(fw["sig_seq_state"], 0)
+        e.call(s["tnc_p3"])
+        return hdlc(bits)
+
+    t3 = A.ax25_ui("N0CALL-7", "APRS", ["WIDE1-1"], b"!4730.00N/12200.00W>ble \xc0 +PTT=P")[:-2]
+    k3 = kiss(0x00, t3)
+    posts.clear()
+    chunks = [k3[i:i + 19] for i in range(0, len(k3), 19)]      # 20-byte writes: tag + 19
+    for c in chunks:
+        ble_write(b"K" + c)
+        assert e.r8(RXB + 15) == 0, "PTT-accessory match byte blanked"
+    assert air_one() == [t3 + struct.pack("<H", A.crc16_x25(t3))], "BLE KISS -> air"
+    ble_write(b"\r\n+PTT=P")                    # the BT PTT accessory: not ours, untouched
+    assert e.read(RXB + 13, 8) == b"\r\n+PTT=P"
+    for _ in range(5):
+        e.call(s["tnc_p3"])
+    assert 0x16 not in posts, "accessory payload must not reach the TNC"
+
+    e.w8(fw["usb_dev_state"], 0)                  # phone only: received frames go out over BLE
+    f4 = A.ax25_ui("N0CALL-9", "APZ", [], b"to the phone \xc0\xdb" + b"y" * 120)
+    audio = [0.0] * 960 + A.modulate(f4, 9600, amp=0.45, noise=0.03) + [0.0] * 1500
+    queued.clear()
+    for i, v in enumerate(audio):
+        e.w16(fw["adc_pc0_rx_audio"], min(255, max(0, int(128 + 120 * v))) << 4)
+        e.run_from(0x08004A4C, regs=dict(r0=5), stack=(0x4444, 0x08000101))
+        if i % 96 == 95:
+            e.call(s["aprs_p14"])
+            e.w8(fw["bt_q_count"], 1)             # queue busy: nothing new may be queued
+            n = len(queued)
+            e.call(s["tnc_p3"])
+            assert len(queued) == n
+            e.w8(fw["bt_q_count"], 0)
+            e.call(s["tnc_p3"])
+    for _ in range(20):
+        e.call(s["tnc_p3"])
+    assert queued and all(q[0] == 0x1B and q[2][:1] == b"K" and q[1] == b"DATA=00,%02d" % len(q[2])
+                          and len(q[2]) <= 61 for q in queued), queued[:2]
+    assert unkiss(b"".join(q[2][1:] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
+    e.w8(fw["usb_dev_state"], 3)
+
     # --- menu icon: stock draw first, then our 16x16 over our row's slot (both backgrounds); others untouched
     import modemu
     from unicorn.arm_const import UC_ARM_REG_SP
@@ -336,4 +418,4 @@ def test(e, m, fw):
     e.call(s["tnc_rx_arm"], HANDLE)
     assert arms == [HANDLE] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), RX->KISS (escapes, 300 B frame), " \
-        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
+        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (K chunks via the real UART4 parser -> air, PTT-accessory byte blanked, accessory untouched, RX -> queued K chunks only on an empty queue), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
