@@ -768,8 +768,9 @@ void tnc_status_bar(void)
         ui_bg_color = bg;
         t->shown = 1;
     } else if (t->shown) {
-        lcd_fill_rect_rounded(LBL_X0, 2, LBL_X1, 10, 0);
-        t->shown = 0;
+        t->shown = 0;                       /* no erase of our own: leaving TNC mode posts a full redraw
+                                               (retune), which repaints the stock row; a black fill here
+                                               wiped stock icons in that slot */
     }
 }
 

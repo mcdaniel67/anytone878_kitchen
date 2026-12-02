@@ -520,7 +520,7 @@ def test(e, m, fw):
     assert drawn == [(0x58, b"TNC\0", 0xF800)] * 2 and e.r16(fw["ui_fg_color"]) == 0xFFFF
     e.w8(t + 4, 0)
     e.call(s["tnc_status_bar"]); e.call(s["tnc_status_bar"])
-    assert fills == [(0x58, 0x6F)], fills
+    assert fills == [], "leaving TNC mode must not paint over the stock status row"
     e.write(fw["pc_buf"], b"\xd0d\x04\0")
     e.w32(fw["usb_rx_pending_len"], 8)
     arms.clear()
