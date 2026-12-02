@@ -18,7 +18,7 @@ Patched firmware (D878UV): `out/D878UV_V4.00_bandunlock_r1/`
 
 Rebuild: `.venv/bin/python patches/mkpatch_bandunlock.py` (`scripts/setup_venv.sh` creates `.venv`). The script refuses to run on anything but the stock image, asserts every original byte it replaces, and emulates every stub before writing.
 
-Select region 1 in the secret menu after flashing. The patch mechanism (tables + calibration clamps) runs on a real D878UV. The limits below come from measuring the radio's own synthesizer.
+Select region 1 in the secret menu after flashing, or build for the region the radio is already in: `mkpatch_bandunlock.py uvii --region N` widens row N instead (output `..._bandunlock_rN/`), so no factory-block write is needed. The current region is byte 3 of the factory block (`tools/radio.py read 0x2fa0000 16`); the names are the list at 0x080AAE28 (UVII 0x080AAE64), e.g. 7 = "420-450 144-148", 14 = "136-220-520". Only the table row differs between region builds. The patch mechanism (tables + calibration clamps) runs on a real D878UV. The limits below come from measuring the radio's own synthesizer.
 
 ## Result
 

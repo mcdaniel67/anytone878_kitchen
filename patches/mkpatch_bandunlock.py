@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Build a band-unlocked D878UV V4.00 firmware: region 1 opened up, calibration lookups clamped.
+"""Build a band-unlocked D878UV V4.00 firmware: one region opened up (default 1), calibration lookups clamped.
 
 Needs keystone-engine, capstone, unicorn:
     scripts/setup_venv.sh
-    .venv/bin/python -I patches/mkpatch_bandunlock.py [uv|uvii]
+    .venv/bin/python -I patches/mkpatch_bandunlock.py [uv|uvii] [--region N]
+
+--region N widens region N (0..17, the factory-block byte at NAND 0x2FA0003) instead of 1, so a radio
+can be unlocked in whatever region it ships in, without a factory-block write. Output goes to
+out/<model>_V4.00_bandunlock_r<N>/.
 
 Patch points are located by signature (patches/bandunlock_sigs.py); the D878UV addresses below are
 the reference — the finder must reproduce them exactly, and other models must match their shape
 (same registers/bases/steps in the same order) before anything is written.
 
 What it does (see OVERVIEW.md "RF path, limits, calibration"):
- 1. Region REGION rows of the six RX and six TX band tables get the WIDE limits below.
+ 1. The region-N rows of the six RX and six TX band tables get the WIDE limits below.
  2. All 14 frequency-indexed calibration lookups compute an unsigned (f - BASE)/STEP index with no
     range guard; outside the stock band that index wraps or runs off the table. Each is redirected
     (b.w) to a stub that clamps (f - BASE) into [0, SPAN] — i.e. frequencies outside a table get the
@@ -38,15 +42,15 @@ import hcfg  # noqa: E402
 
 ROOT = hcfg.ROOT
 MODELS = {
-    m: dict(stock=hcfg.fw_path(m), sha256=hcfg.MODELS[m]["sha256"]["CDD"],
-            out=hcfg.OUT / ("%s_V4.00_bandunlock_r1" % name), stem=hcfg.MODELS[m]["stem"],
-            binname="%s_V4.00_bandunlock_r1.bin" % name)
+    m: dict(stock=hcfg.fw_path(m), sha256=hcfg.MODELS[m]["sha256"]["CDD"], name=name,
+            stem=hcfg.MODELS[m]["stem"])
     for m, name in (("uv", "D878UV"), ("uvii", "D878UVII"))
 }
 REF_STOCK = MODELS["uv"]["stock"]
 BASE = 0x08004000
 
-REGION = 1
+REGION = 1                          # default; --region N overrides
+NREGIONS = 18                       # tables are 18 x u32
 MHZ = 100_000                       # firmware frequency unit is 10 Hz
 # Band classification elsewhere is by the BCD MHz byte: <200 VHF, 200-309 "220", >=310 UHF;
 # at1846_set_freq splits VHF/UHF at 300. Keep the three ranges inside those buckets.
@@ -146,9 +150,19 @@ def locate(stock, ref):
 
 
 def main():
-    model = sys.argv[1] if len(sys.argv) > 1 else "uv"
+    args = sys.argv[1:]
+    region = REGION
+    if "--region" in args:
+        i = args.index("--region")
+        region = int(args[i + 1], 0)
+        del args[i:i + 2]
+        if not 0 <= region < NREGIONS:
+            sys.exit(f"--region must be 0..{NREGIONS - 1}")
+    model = args[0] if args else "uv"
     M = MODELS[model]
-    STOCK, OUT = M["stock"], M["out"]
+    STOCK = M["stock"]
+    OUT = hcfg.OUT / f"{M['name']}_V4.00_bandunlock_r{region}"
+    binname = f"{M['name']}_V4.00_bandunlock_r{region}.bin"
     stock = STOCK.read_bytes()
     sha = hashlib.sha256(stock).hexdigest()
     print(f"model {model}: {STOCK.name} sha256 {sha}")
@@ -167,8 +181,14 @@ def main():
     for kind in ("rx", "tx"):
         for band, (lo_tab, hi_tab) in tables[kind].items():
             for tab, idx, val in ((lo_tab, 0, WIDE[band][0]), (hi_tab, 1, WIDE[band][1])):
-                a = tab + 4 * REGION
-                assert u32(a) == STOCK_ROW1[band][idx], f"{kind} {band} table {tab:#x}: unexpected {u32(a)}"
+                a = tab + 4 * region
+                if region == 1:
+                    want = STOCK_ROW1[band][idx]
+                else:  # same row of the same table in the reference image (tables matched as one block)
+                    want = struct.unpack_from("<I", ref, TABLES[kind][band][idx] - BASE + 4 * region)[0]
+                assert u32(a) == want, f"{kind} {band} table {tab:#x} row {region}: unexpected {u32(a)}"
+                print(f"  region {region} {kind} {band:<4} {'lo' if idx == 0 else 'hi'}: "
+                      f"{u32(a) / MHZ:g} -> {val / MHZ:g} MHz")
                 struct.pack_into("<I", img, off(a), val)
 
     # 2. Stubs + site redirects.
@@ -245,7 +265,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     stem = M["stem"]
     (OUT / f"{stem}.CDD").write_bytes(img)
-    (OUT / M["binname"]).write_bytes(img)
+    (OUT / binname).write_bytes(img)
     for ext in ("CDI", "spi"):
         shutil.copy(STOCK.with_suffix(f".{ext}"), OUT / f"{stem}.{ext}")
     print("sha256", hashlib.sha256(img).hexdigest())
