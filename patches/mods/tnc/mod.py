@@ -50,15 +50,15 @@ BIT = 0x20000E70                     # afsk_next_bit's output bit
 HANDLE = 0x2000D9A8
 
 
-KEYFILE = Path(__file__).resolve().parents[3] / "work" / "radiohead.key"
-PLACEHOLDER_KEY = b"RadioHead-KEY-PH"     # 16 bytes; tools/export_patchset.py finds and marks it
+KEYFILE = Path(__file__).resolve().parents[3] / "work" / "kerchunk.key"
+PLACEHOLDER_KEY = b"Kerchunk-KEY-PH!"     # 16 bytes; tools/export_patchset.py finds and marks it
 
 
 def prebuild(gen):
-    """RadioHead's shared secret (16 bytes, hex in work/radiohead.key, created on first build; never
+    """Kerchunk's shared secret (16 bytes, hex in work/kerchunk.key, created on first build; never
     committed: work/ is git-ignored). The app needs the same key (docs/remote.md)."""
     import os
-    if os.environ.get("RADIOHEAD_KEY") == "placeholder":    # public patch sets: the browser fills it in
+    if os.environ.get("KERCHUNK_KEY") == "placeholder":    # public patch sets: the browser fills it in
         key = PLACEHOLDER_KEY
         (gen / "remote_key.h").write_text("static const uint8_t REMOTE_KEY[16] = { %s };\n"
                                           % ", ".join("0x%02X" % b for b in key))
@@ -67,9 +67,9 @@ def prebuild(gen):
     if not KEYFILE.exists():
         KEYFILE.write_text(os.urandom(16).hex() + "\n")
         KEYFILE.chmod(0o600)
-        print("tnc: new RadioHead key in", KEYFILE)
+        print("tnc: new Kerchunk key in", KEYFILE)
     key = bytes.fromhex(KEYFILE.read_text().strip())
-    assert len(key) == 16, "work/radiohead.key must hold 16 bytes of hex"
+    assert len(key) == 16, "work/kerchunk.key must hold 16 bytes of hex"
     (gen / "remote_key.h").write_text("static const uint8_t REMOTE_KEY[16] = { %s };\n"
                                       % ", ".join("0x%02X" % b for b in key))
 
@@ -387,9 +387,9 @@ def test(e, m, fw):
     assert unkiss(b"".join(q[2] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
     e.w8(fw["usb_dev_state"], 3)
 
-    # --- remote (RadioHead): hello / auth / status / key over BLE, replies as cmd 6 frames
+    # --- remote (Kerchunk): hello / auth / status / key over BLE, replies as cmd 6 frames
     import os
-    key = PLACEHOLDER_KEY if os.environ.get("RADIOHEAD_KEY") == "placeholder" else bytes.fromhex(KEYFILE.read_text().strip())
+    key = PLACEHOLDER_KEY if os.environ.get("KERCHUNK_KEY") == "placeholder" else bytes.fromhex(KEYFILE.read_text().strip())
     posted_keys = []
     e.stub(fw["key_post_wait"], lambda e: posted_keys.append(e.r8(fw["key_post_code"])))
     e.w8(fw["bt_q_count"], 0)

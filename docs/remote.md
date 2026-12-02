@@ -1,8 +1,8 @@
-# Remote control over BLE (RadioHead)
+# Remote control over BLE (Kerchunk)
 
 The `tnc` mod (v5+) carries a small command channel next to KISS on the APRS/BT board's BLE pipe
 (service `ffe1`: write `ffe3`, notify `ffe2`; see `docs/features.md` "Over Bluetooth"). It's for
-the RadioHead Android app. Plain KISS (APRSdroid, `tools/ble_kiss_bridge.py`) is unaffected and
+the Kerchunk Android app. Plain KISS (APRSdroid, `tools/ble_kiss_bridge.py`) is unaffected and
 stays open; the remote commands need a login. Requires TNC mode and Bluetooth on.
 
 ## Framing
@@ -14,7 +14,7 @@ APRS frames (never inside one). Commands from USB are ignored. BLE writes must s
 ## Login
 
 `R L <key[16]>` → `r L <ok>` (1 = session open, 0 = wrong key). The key is 16 random bytes in
-`work/radiohead.key` (hex; created on the first `tnc` build, never committed) and is compiled into
+`work/kerchunk.key` (hex; created on the first `tnc` build, never committed) and is compiled into
 the image. The session closes after 15 s without a command, so the app polls status about once a
 second. Without a session, `S` and `K` are ignored (no reply).
 
