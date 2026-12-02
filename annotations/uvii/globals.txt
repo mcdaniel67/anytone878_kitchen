@@ -146,6 +146,7 @@
 2000a130 rf_tune_cal_vhf        u16[39] # same, 136..174 MHz in 1 MHz steps (interpolated per 0.1 MHz)
 2000a17e rf_tune_cal_220        u16[6]  # same, 220..225 MHz in 1 MHz steps
 2000a478 region_info            u8[8]  # copy of factory block head; +3 = region index
+2000a5ac aprs_settings          u8[256] # RAM copy of codeplug 0x02501000 (General APRS, anytone-flash-tools map): +0x0B auto TX interval (0 off, 1 = 30 s), +0x0D fixed-location beacon, +0x0E lat / +0x12 lon, +0x16 dest call, +0x1D own call; saved by settings_save_nand
 2000a5b1 aprs_preamble_flags    u8     # flags sent before an AFSK frame (afsk_state_reset), default 0x3C
 2000a654 aprs_kind_bits         u16    # # message-kind enable bits: 1 position 2 other 4 object 8 item 0x10 message 0x20 telemetry 0x40 $raw 0x80 status 0x100 3rdparty/T
 2000a657 aprs_pass_all          u8     # APRSPassAll: accept frames that fail the FCS

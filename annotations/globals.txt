@@ -188,3 +188,4 @@
 20000EB2 bt_q_count             u8     # queued module commands not yet sent by p4 (bt_queue_send_next)
 20000EB0 bt_rx_byte             u8     # last UART4 byte (UART4_IRQHandler; also stored at bt_rxbuf[bt_rx_len])
 20000EE8 bt_q_sem               ptr    # OS_EVENT* guarding the bt_queue_cmd queue (bt_queue_cmd, FUN_08073108 pend it; forever)
+2000A470 aprs_settings          u8[256] # RAM copy of codeplug 0x02501000 (General APRS, anytone-flash-tools map): +0x0B auto TX interval (0 off, 1 = 30 s), +0x0D fixed-location beacon, +0x0E lat / +0x12 lon, +0x16 dest call, +0x1D own call; saved by settings_save_nand
