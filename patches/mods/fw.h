@@ -59,6 +59,7 @@ void lcd_text_centered(int x0, int x1, int y, int font_h, const char *s, int fla
 extern volatile uint32_t rx_freq_a, rx_freq_b;     /* a = main side, b = sub (rf_freq_select_active) */
 extern volatile uint32_t tx_freq_a, tx_freq_b;
 extern uint8_t *volatile cur_chan_rec;             /* main side's channel/VFO record */
+extern uint8_t *volatile other_chan_rec;           /* sub side's channel/VFO record (name at +0x23, 16 bytes) */
 extern void *volatile at1846_bus_sem;              /* OS_EVENT*: AT1846S bus */
 uint32_t at1846_read_reg(uint32_t reg);
 void at1846_write_reg(uint32_t reg, uint32_t val);

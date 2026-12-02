@@ -500,6 +500,7 @@
 0806174c rf_cmd_task_create
 08061772 rf_cmd_post
 080618a6 at1846_tx_data_deviation
+080619ce at1846_rssi_read
 08061a5a dualwatch_signal_check
 08061fa0 rf_vhf_frontend_set
 08061fd0 rf_frontends_set

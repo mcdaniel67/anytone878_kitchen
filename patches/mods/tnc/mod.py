@@ -11,8 +11,8 @@ APRS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APRS)
 
 NAME = "tnc"
-VERSION = 4
-RAM = 3200
+VERSION = 5
+RAM = 3600
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
     dict(site=0x08081158, orig="17f054f9", asm="bl {tnc_rx_arm}",
@@ -48,6 +48,25 @@ import afsk1200 as A  # noqa: E402
 FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
 BIT = 0x20000E70                     # afsk_next_bit's output bit
 HANDLE = 0x2000D9A8
+
+
+KEYFILE = Path(__file__).resolve().parents[3] / "work" / "radiohead.key"
+
+
+def prebuild(gen):
+    """RadioHead's shared secret (16 bytes, hex in work/radiohead.key, created on first build; never
+    committed: work/ is git-ignored). The app needs the same key (docs/remote.md)."""
+    import os
+    KEYFILE.parent.mkdir(exist_ok=True)
+    if not KEYFILE.exists():
+        KEYFILE.write_text(os.urandom(16).hex() + "\n")
+        KEYFILE.chmod(0o600)
+        print("tnc: new RadioHead key in", KEYFILE)
+    key = bytes.fromhex(KEYFILE.read_text().strip())
+    assert len(key) == 16, "work/radiohead.key must hold 16 bytes of hex"
+    (gen / "remote_key.h").write_text("static const uint8_t REMOTE_KEY[16] = { %s };\n"
+                                      % ", ".join("0x%02X" % b for b in key))
+
 
 
 def kiss(cmd, body):
@@ -362,6 +381,44 @@ def test(e, m, fw):
     assert unkiss(b"".join(q[2] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
     e.w8(fw["usb_dev_state"], 3)
 
+    # --- remote (RadioHead): hello / auth / status / key over BLE, replies as cmd 6 frames
+    key = bytes.fromhex(KEYFILE.read_text().strip())
+    posted_keys = []
+    e.stub(fw["key_post_wait"], lambda e: posted_keys.append(e.r8(fw["key_post_code"])))
+    e.w8(fw["bt_q_count"], 0)
+
+    def rpc(payload):
+        queued.clear()
+        ble_write(kiss(0x06, payload))
+        for _ in range(40):
+            e.call(s["tnc_p3"])
+        frames = unkiss(b"".join(q[2] for q in queued))
+        assert all(len(q[2]) <= 20 for q in queued)
+        return [f[1:] for f in frames if f[:1] == b"\x06"]
+
+    assert rpc(b"RS") == [], "no session: ignored"
+    assert rpc(b"RL" + bytes(16)) == [b"rL\x00"], "wrong key"
+    assert rpc(b"RS") == [], "still no session"
+    assert rpc(b"RL" + key) == [b"rL\x01"], "right key"
+    e.w32(fw["rx_freq_a"], 14439000); e.w32(fw["tx_freq_a"], 14439000)
+    e.w32(fw["rx_freq_b"], 14652000); e.w32(fw["tx_freq_b"], 14652000)
+    e.write(REC + 0x23, b"APRS 144.39\0\0\0\0\0")
+    e.w32(fw["other_chan_rec"], REC + 0x80)
+    e.write(REC + 0x80 + 0x23, b"Simplex 2m\0\0\0\0\0\0")
+    e.w32(fw["at1846_bus_sem"], 0x20012100)
+    e.stub(fw["at1846_read_reg"], lambda e: 0x5A00 if e.arg(0) == 0x1B else 0)
+    st = rpc(b"RS")
+    assert len(st) == 1 and st[0][:2] == b"rS", st
+    f = st[0][2:]
+    assert struct.unpack_from("<4I", f) == (14439000, 14439000, 14652000, 14652000)
+    assert f[20] == 0x5A and f[21] == 1, "rssi from 0x1B >> 8, TNC on"
+    assert f[22:38].rstrip(b"\0") == b"APRS 144.39" and f[38:54].rstrip(b"\0") == b"Simplex 2m"
+    assert rpc(b"RK\x0f") == [b"rK\x0f"] and posted_keys == [0x0F]
+    assert rpc(b"RK\x18") == [b"rK\x18"] and posted_keys == [0x0F], "PTT never injected"
+    for _ in range(1600):
+        e.call(s["tnc_p3"])
+    assert rpc(b"RS") == [], "session closed after 15 s idle"
+
     # --- USB connected but nobody reading (IN never collected): drop for USB, never re-start the endpoint
     usb_completes[0] = 0                          # (re-stubbing would hook the address twice)
     e.w8(fw["usb_tx_done"], 1)
@@ -463,4 +520,4 @@ def test(e, m, fw):
     e.call(s["tnc_rx_arm"], HANDLE)
     assert arms == [HANDLE] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), RX->KISS (escapes, 300 B frame), " \
-        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (plain KISS chunks via our UART4 byte parser -> air, also while stock drops bytes, PTT-accessory byte blanked, RX -> queued KISS chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
+        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (plain KISS chunks via our UART4 byte parser -> air, also while stock drops bytes, PTT-accessory byte blanked, RX -> queued KISS chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; remote login (wrong key refused)/status/key, nothing without a session, idle timeout, PTT never injected; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
