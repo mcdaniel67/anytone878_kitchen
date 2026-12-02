@@ -69,6 +69,7 @@ void sides_reload_freqs(void);
 void chan_apply(void);
 /* --- Bluetooth module (UART4; docs/aprs.md "BLE data pipe") --- */
 extern volatile uint8_t  bt_rxbuf[200];
+extern volatile uint8_t  bt_module_ok;         /* the board answered AT+VER? at boot */
 extern volatile uint8_t  bt_data_len;          /* +DATA: payload length */
 extern volatile uint8_t  bt_data_hdr;          /* +DATA: payload offset in bt_rxbuf */
 extern volatile uint8_t  bt_q_count;           /* module commands queued, not yet sent */

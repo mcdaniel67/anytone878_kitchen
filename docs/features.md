@@ -63,12 +63,13 @@ included.
 ### Over Bluetooth (radios with the APRS/BT board)
 
 With Bluetooth on (Menu → Settings → Bluetooth) the board's module shows up as a BLE device named
-`ELET_AGHF_LE…` (no pairing). In TNC mode it's a second KISS port: a BLE client writes to
-characteristic `ffe3` of service `ffe1` and gets notifications on `ffe2`. Every payload starts with
-one tag byte, `K`, followed by KISS bytes (≤ 19 per write); the radio's notifications use the same
-format (≤ 20 bytes each). The radio only sends to the phone while it has heard from it in the last 90 s,
-so clients send `K C0 C0` every ~20 s as a keepalive. USB and BLE share one KISS decoder, so use one at
-a time. There's no phone app yet; APRSdroid's stock Bluetooth mode (classic SPP) can't connect.
+`ELET_AGHF_LE…` (no pairing). In TNC mode it's a second KISS port, plain KISS both ways: a BLE client
+writes KISS bytes to characteristic `ffe3` of service `ffe1` and gets the radio's received frames as
+notifications on `ffe2` (≤ 20 bytes each). Any BLE KISS client that lets you pick that
+service/characteristics should work. USB and BLE share one KISS decoder, so use one at a time. While
+TNC mode is on, a Bluetooth PTT button doesn't work (its messages arrive on the same pipe and are
+treated as KISS, so packet text can never key the radio). APRSdroid's stock Bluetooth mode (classic
+SPP) can't connect.
 
 Turn the radio's own APRS beacon off (Auto TX interval Off) when an app does your beacons: otherwise both
 beacon, and with no GPS fix and Fixed Location on, the stock one sends the codeplug's placeholder position.

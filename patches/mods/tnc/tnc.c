@@ -21,15 +21,16 @@
  *   Exit KISS SetHardware (cmd 6) with payload "EXIT": C0 06 45 58 49 54 C0. Return (0xFF) is
  *        ignored on purpose: apps send it when they close.
  *   BLE  the APRS/BT board's module is a transparent BLE pipe (service ffe1: phone writes ffe3,
- *        reads ffe2 notifications; docs/aprs.md "BLE data pipe"). Every BLE payload carries a tag
- *        byte: 'K' = KISS bytes follow. Phone -> radio: the module sends "+DATA:00,NN\r\n" + payload
- *        on UART4; tnc_bt_frame (UART4 ISR, in place of the length parser's bt_parse_at_response)
- *        copies 'K' payloads into a ring that p3 feeds to the same KISS decoder as USB, and blanks
- *        the byte the BT PTT accessory parser matches ("+PTT=P" at payload[2]), so KISS text can never
- *        key the radio. Radio -> phone: while a phone has sent anything in the last BLE_IDLE (the
- *        app sends 'K' C0 C0 as a keepalive), received frames also go out as 'K' + KISS chunks
- *        through the stock module command queue (bt_queue_cmd: "AT+DATA=00,NN\r\n" + payload).
- *        Only in TNC mode; one host at a time (USB and BLE share the decoder).
+ *        reads ffe2 notifications; docs/aprs.md "BLE data pipe"), plain KISS both ways, so any BLE
+ *        KISS client works. Phone -> radio: the module sends "+DATA:00,NN\r\n" + payload on UART4;
+ *        in TNC mode tnc_bt_frame (UART4 ISR, in place of the length parser's bt_parse_at_response)
+ *        copies every such payload into a ring that p3 feeds to the same KISS decoder as USB, and
+ *        blanks the byte the BT PTT accessory parser matches ("+PTT=P" at payload[2]), so KISS text
+ *        can never key the radio (the PTT accessory doesn't work in TNC mode). Radio -> phone: with
+ *        Bluetooth on, every received frame also goes out in <= 20-byte KISS chunks through the stock
+ *        module command queue (bt_queue_cmd: "AT+DATA=00,NN\r\n" + payload); with no client
+ *        connected the module answers +ERROR and drops it. One host at a time (USB and BLE share
+ *        the decoder).
  *
  * Hooks (mod.py): usb_pc_link_step's re-arm (tnc_rx_arm: consumes the packet and re-arms only when
  * the decoder can take more, so the host is flow-controlled by NAKs while a frame waits for the
@@ -57,7 +58,6 @@ static void tnc_on_frame(const uint8_t *buf, uint32_t n);
 #define NROWS 16u
 #define BOOT_LOOPS   100u                   /* p3 loops after boot before a saved TNC mode is restored */
 #define BRING        512u                   /* BLE -> KISS input ring (power of two) */
-#define BLE_IDLE     9000u                  /* p3 loops (90 s) without BLE input: stop sending to the phone */
 #define BLE_PAYLOAD  20u                    /* BLE payload incl. tag: bt_send_at builds "AT+DATA=00,NN\r\n" +
                                               payload + "\r\n" in a 40-byte buffer (0x2000B584..B5AB;
                                               the queue arrays follow): 17 + 20 = 37 */
@@ -126,7 +126,8 @@ static int tnc_demod_on(void)
 
 static uint32_t ble_active(struct tnc *t)
 {
-    return t->ble_seen && t->loops - t->ble_last < BLE_IDLE;
+    (void)t;
+    return bt_module_ok == 1 && radio_settings[0xB1];      /* Bluetooth on */
 }
 
 static void tnc_on_frame(const uint8_t *buf, uint32_t n)       /* p14 */
@@ -371,7 +372,7 @@ static void usb_out(struct tnc *t)
     }
 }
 
-/* One 'K' + KISS chunk (<= BLE_PAYLOAD bytes) per p3 step, through the stock module queue once it's
+/* One KISS chunk (<= BLE_PAYLOAD bytes) per p3 step, through the stock module queue once it's
  * empty (its payload ring is only 128 bytes, shared by every queued command). */
 static void ble_out(struct tnc *t)
 {
@@ -388,7 +389,6 @@ static void ble_out(struct tnc *t)
     OSSemPost(sem);
     uint8_t c[BLE_PAYLOAD + 2];
     uint32_t k = 0, done = 0;
-    c[k++] = 'K';
     if (t->bph == 0) {
         c[k++] = FEND; c[k++] = 0; t->bph = 1; t->bpos = 0;
     }
@@ -452,9 +452,9 @@ void tnc_bt_frame(void)
     volatile uint8_t *b = bt_rxbuf;
     uint32_t h = bt_data_hdr, n = bt_data_len;
     if (t->on && n >= 1 && h + n <= sizeof bt_rxbuf && b[0] == '+' && b[1] == 'D' && b[2] == 'A'
-        && b[3] == 'T' && b[4] == 'A' && b[5] == ':' && b[6] == '0' && b[7] == '0' && b[h] == 'K') {
+        && b[3] == 'T' && b[4] == 'A' && b[5] == ':' && b[6] == '0' && b[7] == '0') {
         uint32_t w = t->bhead;
-        for (uint32_t i = 1; i < n; i++) {
+        for (uint32_t i = 0; i < n; i++) {
             if ((uint16_t)(w - t->btail) >= BRING) {
                 t->ble_drop++;
                 break;

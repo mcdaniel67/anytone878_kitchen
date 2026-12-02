@@ -1,4 +1,4 @@
-"""tnc: KISS TNC on the USB serial port and over BLE (APRS/BT board, 'K'-tagged payloads; main menu
+"""tnc: KISS TNC on the USB serial port and over BLE (APRS/BT board, plain KISS on the module's ffe1 service; main menu
 "TNC Mode"), AFSK1200, full AX.25 (APRS, BBS).
 Includes aprs_rx (same demod and hooks, so either/or with aprs_rx and capture). Exit from USB: C0 06 'EXIT' C0."""
 import importlib.util
@@ -11,7 +11,7 @@ APRS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APRS)
 
 NAME = "tnc"
-VERSION = 2
+VERSION = 3
 RAM = 3200
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
@@ -308,18 +308,20 @@ def test(e, m, fw):
     t3 = A.ax25_ui("N0CALL-7", "APRS", ["WIDE1-1"], b"!4730.00N/12200.00W>ble \xc0 +PTT=P")[:-2]
     k3 = kiss(0x00, t3)
     posts.clear()
-    chunks = [k3[i:i + 19] for i in range(0, len(k3), 19)]      # 20-byte writes: tag + 19
+    chunks = [k3[i:i + 20] for i in range(0, len(k3), 20)]      # 20-byte writes, plain KISS
     for c in chunks:
-        ble_write(b"K" + c)
-        assert e.r8(RXB + 15) == 0, "PTT-accessory match byte blanked"
+        ble_write(c)
+        assert len(c) < 3 or e.r8(RXB + 15) == 0, "PTT-accessory match byte blanked"
     assert air_one() == [t3 + struct.pack("<H", A.crc16_x25(t3))], "BLE KISS -> air"
-    ble_write(b"\r\n+PTT=P")                    # the BT PTT accessory: not ours, untouched
-    assert e.read(RXB + 13, 8) == b"\r\n+PTT=P"
+    ble_write(b"\r\n+PTT=P")                    # a PTT-accessory message in TNC mode: KISS noise, never PTT
+    assert e.read(RXB + 13, 8) == b"\r\n\0PTT=P"
     for _ in range(5):
         e.call(s["tnc_p3"])
-    assert 0x16 not in posts, "accessory payload must not reach the TNC"
+    assert 0x16 not in posts, "no KISS frame in it: nothing keyed"
 
-    e.w8(fw["usb_dev_state"], 0)                  # phone only: received frames go out over BLE
+    e.w8(fw["bt_module_ok"], 1)
+    e.w8(RS + 0xB1, 1)                            # Bluetooth on: received frames go out over BLE
+    e.w8(fw["usb_dev_state"], 0)
     f4 = A.ax25_ui("N0CALL-9", "APZ", [], b"to the phone \xc0\xdb" + b"y" * 120)
     audio = [0.0] * 960 + A.modulate(f4, 9600, amp=0.45, noise=0.03) + [0.0] * 1500
     queued.clear()
@@ -340,12 +342,12 @@ def test(e, m, fw):
             e.call(s["tnc_p3"])
     for _ in range(20):
         e.call(s["tnc_p3"])
-    assert queued and all(q[0] == 0x1B and q[2][:1] == b"K" and q[1] == b"DATA=00,%02d" % len(q[2])
+    assert queued and all(q[0] == 0x1B and q[1] == b"DATA=00,%02d" % len(q[2])
                           and len(q[2]) <= 20 for q in queued), queued[:2]
     # bt_send_at puts "AT+" cmd "\r\n" payload "\r\n" into a 40-byte buffer (0x2000B584 on the UV;
     # 0x2000B5AC, the queue's type array, follows): a longer line corrupts the queue (crashed on hardware)
     assert max(3 + len(q[1]) + 2 + len(q[2]) + 2 for q in queued) <= 40
-    assert unkiss(b"".join(q[2][1:] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
+    assert unkiss(b"".join(q[2] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
     e.w8(fw["usb_dev_state"], 3)
 
     # --- USB connected but nobody reading (IN never collected): drop for USB, never re-start the endpoint
@@ -449,4 +451,4 @@ def test(e, m, fw):
     e.call(s["tnc_rx_arm"], HANDLE)
     assert arms == [HANDLE] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), RX->KISS (escapes, 300 B frame), " \
-        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (K chunks via the real UART4 parser -> air, PTT-accessory byte blanked, accessory untouched, RX -> queued K chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
+        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (plain KISS chunks via the real UART4 parser -> air, PTT-accessory byte blanked, RX -> queued KISS chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
