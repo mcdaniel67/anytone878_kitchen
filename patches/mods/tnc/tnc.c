@@ -22,11 +22,14 @@
  *        ignored on purpose: apps send it when they close.
  *   BLE  the APRS/BT board's module is a transparent BLE pipe (service ffe1: phone writes ffe3,
  *        reads ffe2 notifications; docs/aprs.md "BLE data pipe"), plain KISS both ways, so any BLE
- *        KISS client works. Phone -> radio: the module sends "+DATA:00,NN\r\n" + payload on UART4;
- *        in TNC mode tnc_bt_frame (UART4 ISR, in place of the length parser's bt_parse_at_response)
- *        copies every such payload into a ring that p3 feeds to the same KISS decoder as USB, and
- *        blanks the byte the BT PTT accessory parser matches ("+PTT=P" at payload[2]), so KISS text
- *        can never key the radio (the PTT accessory doesn't work in TNC mode). Radio -> phone: with
+ *        KISS client works. Phone -> radio: the module sends "+DATA:00,NN\r\n" + payload on UART4.
+ *        tnc_bt_byte (UART4 ISR, every byte, before stock bt_uart4_rx_byte) parses that framing
+ *        itself and copies payloads into a ring that p3 feeds to the same KISS decoder as USB. Own
+ *        parser because stock drops bytes while it handles a line (bt_rx_hold), e.g. the board's own
+ *        "+APRS:" lines on a busy channel: 1 in 4 frames got lost that way. tnc_bt_frame (in place
+ *        of the stock length parser's bt_parse_at_response) blanks the byte the BT PTT accessory
+ *        parser matches ("+PTT=P" at payload[2]), so KISS text can never key the radio (the PTT
+ *        accessory doesn't work in TNC mode). Radio -> phone: with
  *        Bluetooth on, every received frame also goes out in <= 20-byte KISS chunks through the stock
  *        module command queue (bt_queue_cmd: "AT+DATA=00,NN\r\n" + payload); with no client
  *        connected the module answers +ERROR and drops it. One host at a time (USB and BLE share
@@ -95,6 +98,8 @@ struct tnc {
     uint16_t bpos;
     uint32_t ble_rx, ble_tx, ble_drop;
     uint8_t  bring[BRING];
+    uint8_t  pst, pidx;                     /* tnc_bt_byte: parser state, prefix/digit index */
+    uint16_t plen;                          /* payload bytes still to come */
 };
 #define TOFF ((sizeof(struct state) + 7u) & ~7u)
 #define TN ((struct tnc *)(MOD_RAM + TOFF))
@@ -444,31 +449,73 @@ static void ble_drain(struct tnc *t)
         t->btail = t->bhead;
 }
 
-/* UART4 ISR: the length parser has a complete "+DATA:00,NN\r\n" frame in bt_rxbuf (call in place of
- * bt_parse_at_response, which still runs). */
+/* UART4 ISR, every received byte (in bt_rx_byte), before stock bt_uart4_rx_byte: our own
+ * "+DATA:00,NN\r\n" + payload parser, independent of stock's line state. */
+static const char PFX[] = "+DATA:00,";
+void tnc_bt_byte(void)
+{
+    struct tnc *t = T();
+    uint32_t c = bt_rx_byte;
+    switch (t->pst) {
+    case 0:                                 /* matching the prefix */
+        if (c == (uint8_t)PFX[t->pidx]) {
+            if (++t->pidx == sizeof PFX - 1) {
+                t->pst = 1;
+                t->pidx = 0;
+                t->plen = 0;
+            }
+        } else {
+            t->pidx = c == '+';
+        }
+        break;
+    case 1:                                 /* decimal length, then CR */
+        if (c >= '0' && c <= '9' && t->pidx < 3) {
+            t->plen = (uint16_t)(t->plen * 10u + (c - '0'));
+            t->pidx++;
+        } else if (c == '\r' && t->pidx && t->plen) {
+            t->pst = 2;
+        } else {
+            t->pst = 0;
+            t->pidx = c == '+';
+        }
+        break;
+    case 2:                                 /* LF */
+        t->pst = c == '\n' ? 3 : 0;
+        t->pidx = c == '+';
+        break;
+    default:                                /* payload */
+        if (t->on) {
+            uint32_t w = t->bhead;
+            if ((uint16_t)(w - t->btail) < BRING) {
+                t->bring[w & (BRING - 1u)] = (uint8_t)c;
+                t->bhead = (uint16_t)(w + 1u);
+            } else {
+                t->ble_drop++;
+            }
+        }
+        if (--t->plen == 0) {
+            t->pst = 0;
+            t->pidx = 0;
+            t->ble_last = t->loops;
+            t->ble_seen = 1;
+            t->ble_rx++;
+        }
+        break;
+    }
+    bt_uart4_rx_byte();
+}
+
+/* UART4 ISR: the stock length parser has a complete "+DATA:00,NN\r\n" frame in bt_rxbuf (call in
+ * place of bt_parse_at_response, which still runs). The payload already went to the ring via
+ * tnc_bt_byte; here only keep it from reaching the BT PTT accessory parser. */
 void tnc_bt_frame(void)
 {
     struct tnc *t = T();
     volatile uint8_t *b = bt_rxbuf;
-    uint32_t h = bt_data_hdr, n = bt_data_len;
-    if (t->on && n >= 1 && h + n <= sizeof bt_rxbuf && b[0] == '+' && b[1] == 'D' && b[2] == 'A'
-        && b[3] == 'T' && b[4] == 'A' && b[5] == ':' && b[6] == '0' && b[7] == '0') {
-        uint32_t w = t->bhead;
-        for (uint32_t i = 0; i < n; i++) {
-            if ((uint16_t)(w - t->btail) >= BRING) {
-                t->ble_drop++;
-                break;
-            }
-            t->bring[w & (BRING - 1u)] = b[h + i];
-            w++;
-        }
-        t->bhead = (uint16_t)w;
-        t->ble_last = t->loops;
-        t->ble_seen = 1;
-        t->ble_rx++;
-        if (h + 2 < sizeof bt_rxbuf)
-            b[h + 2] = 0;                   /* bt_parse_ptt_key compares "+PTT=P"/"+PTT=R"/"+KEY=" here */
-    }
+    uint32_t h = bt_data_hdr;
+    if (t->on && h + 2 < sizeof bt_rxbuf && b[0] == '+' && b[1] == 'D' && b[2] == 'A' && b[3] == 'T'
+        && b[4] == 'A' && b[5] == ':' && b[6] == '0' && b[7] == '0')
+        b[h + 2] = 0;                       /* bt_parse_ptt_key compares "+PTT=P"/"+PTT=R"/"+KEY=" here */
     bt_parse_at_response();
 }
 

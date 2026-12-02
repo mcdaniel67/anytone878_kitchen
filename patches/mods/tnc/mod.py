@@ -11,7 +11,7 @@ APRS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APRS)
 
 NAME = "tnc"
-VERSION = 3
+VERSION = 4
 RAM = 3200
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
@@ -31,6 +31,8 @@ HOOKS = APRS.HOOKS + [
          why="menu renderer, top menu, unselected row -> menu_icon_row"),
     dict(site=0x0803F8D8, orig="eff747fa", asm="bl {tnc_status_bar}",
          why="paint_standby -> status_bar_paint: red TNC in the status row while on"),
+    dict(site=0x08072B6E, orig="02f054fb", asm="bl {tnc_bt_byte}",
+         why="UART4_IRQHandler -> bt_uart4_rx_byte: own +DATA:00 parser, every byte, before stock (which drops bytes while busy)"),
     dict(site=0x0807518E, orig="fff789fc", asm="bl {tnc_bt_frame}",
          why="UART4 ISR, bt_data_len_step -> bt_parse_at_response on a complete +DATA frame: BLE KISS input"),
 ]
@@ -276,7 +278,7 @@ def test(e, m, fw):
         for c in data:
             e.w8(fw["bt_rx_byte"], c)
             e.w8(RXB + e.r8(fw["bt_rx_len"]), c)
-            e.call(fw["bt_uart4_rx_byte"])
+            e.call(s["tnc_bt_byte"])
 
     def ble_write(payload):                       # the module: phone wrote payload to ffe3
         parsed.clear()
@@ -313,6 +315,16 @@ def test(e, m, fw):
         ble_write(c)
         assert len(c) < 3 or e.r8(RXB + 15) == 0, "PTT-accessory match byte blanked"
     assert air_one() == [t3 + struct.pack("<H", A.crc16_x25(t3))], "BLE KISS -> air"
+    # stock busy with another line (bt_rx_hold: it drops every byte) while a frame arrives: ours still gets it
+    t5 = A.ax25_ui("N0CALL-5", "APRS", [], b">while stock was busy")[:-2]
+    k5 = kiss(0x00, t5)
+    e.w8(fw["bt_rx_len"], 0)
+    e.w8(fw["bt_rx_hold"], 1)
+    for c in b"+APRS:\x7e\x01\x02junk\r\n" + b"+DATA:00,%02d\r\n" % len(k5) + k5:
+        e.w8(fw["bt_rx_byte"], c)
+        e.call(s["tnc_bt_byte"])
+    e.w8(fw["bt_rx_hold"], 0)
+    assert air_one() == [t5 + struct.pack("<H", A.crc16_x25(t5))], "frame received while stock dropped bytes"
     ble_write(b"\r\n+PTT=P")                    # a PTT-accessory message in TNC mode: KISS noise, never PTT
     assert e.read(RXB + 13, 8) == b"\r\n\0PTT=P"
     for _ in range(5):
@@ -451,4 +463,4 @@ def test(e, m, fw):
     e.call(s["tnc_rx_arm"], HANDLE)
     assert arms == [HANDLE] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), RX->KISS (escapes, 300 B frame), " \
-        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (plain KISS chunks via the real UART4 parser -> air, PTT-accessory byte blanked, RX -> queued KISS chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
+        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (plain KISS chunks via our UART4 byte parser -> air, also while stock drops bytes, PTT-accessory byte blanked, RX -> queued KISS chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue and a free queue semaphore; USB not read -> dropped, endpoint never re-started), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
