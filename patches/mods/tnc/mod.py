@@ -331,7 +331,10 @@ def test(e, m, fw):
     for _ in range(20):
         e.call(s["tnc_p3"])
     assert queued and all(q[0] == 0x1B and q[2][:1] == b"K" and q[1] == b"DATA=00,%02d" % len(q[2])
-                          and len(q[2]) <= 61 for q in queued), queued[:2]
+                          and len(q[2]) <= 20 for q in queued), queued[:2]
+    # bt_send_at puts "AT+" cmd "\r\n" payload "\r\n" into a 40-byte buffer (0x2000B584 on the UV;
+    # 0x2000B5AC, the queue's type array, follows): a longer line corrupts the queue (crashed on hardware)
+    assert max(3 + len(q[1]) + 2 + len(q[2]) + 2 for q in queued) <= 40
     assert unkiss(b"".join(q[2][1:] for q in queued)) == [b"\0" + f4[:-2]], "phone gets the frame"
     e.w8(fw["usb_dev_state"], 3)
 
@@ -418,4 +421,4 @@ def test(e, m, fw):
     e.call(s["tnc_rx_arm"], HANDLE)
     assert arms == [HANDLE] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), RX->KISS (escapes, 300 B frame), " \
-        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (K chunks via the real UART4 parser -> air, PTT-accessory byte blanked, accessory untouched, RX -> queued K chunks only on an empty queue), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"
+        "KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS (2 packets, TXDELAY), freq/preamble restored, offset refused, BLE (K chunks via the real UART4 parser -> air, PTT-accessory byte blanked, accessory untouched, RX -> queued K chunks (<= 20 B: bt_send_at's 40-byte line) only on an empty queue), icon, EXIT; mode: dual watch/digital off and back, persisted, restored at boot, status row"

@@ -58,7 +58,9 @@ static void tnc_on_frame(const uint8_t *buf, uint32_t n);
 #define BOOT_LOOPS   100u                   /* p3 loops after boot before a saved TNC mode is restored */
 #define BRING        512u                   /* BLE -> KISS input ring (power of two) */
 #define BLE_IDLE     9000u                  /* p3 loops (90 s) without BLE input: stop sending to the phone */
-#define BLE_CHUNK    60u                    /* KISS bytes per BLE payload (+ tag byte; 2-digit length) */
+#define BLE_PAYLOAD  20u                    /* BLE payload incl. tag: bt_send_at builds "AT+DATA=00,NN\r\n" +
+                                              payload + "\r\n" in a 40-byte buffer (0x2000B584..B5AB;
+                                              the queue arrays follow): 17 + 20 = 37 */
 
 enum { T_IDLE, T_READY, T_KEYED, T_SENDING };
 enum { K_HUNT, K_CMD, K_DATA, K_HW, K_PARAM, K_SKIP };
@@ -362,8 +364,8 @@ static void usb_out(struct tnc *t)
     }
 }
 
-/* One 'K' + KISS chunk per p3 step, through the stock module queue once it's empty (its payload
- * ring is only 128 bytes, shared by every queued command). */
+/* One 'K' + KISS chunk (<= BLE_PAYLOAD bytes) per p3 step, through the stock module queue once it's
+ * empty (its payload ring is only 128 bytes, shared by every queued command). */
 static void ble_out(struct tnc *t)
 {
     uint32_t n = t->klen;
@@ -373,13 +375,13 @@ static void ble_out(struct tnc *t)
     }
     if (bt_q_count)
         return;
-    uint8_t c[BLE_CHUNK + 4];
+    uint8_t c[BLE_PAYLOAD + 2];
     uint32_t k = 0, done = 0;
     c[k++] = 'K';
     if (t->bph == 0) {
         c[k++] = FEND; c[k++] = 0; t->bph = 1; t->bpos = 0;
     }
-    while (t->bph == 1 && k < BLE_CHUNK) {
+    while (t->bph == 1 && k < BLE_PAYLOAD - 2) {     /* an escape adds 2: k <= BLE_PAYLOAD - 1 */
         uint32_t b = t->kraw[t->bpos++];
         if (b == FEND) { c[k++] = FESC; c[k++] = TFEND; }
         else if (b == FESC) { c[k++] = FESC; c[k++] = TFESC; }
@@ -387,10 +389,11 @@ static void ble_out(struct tnc *t)
         if (t->bpos >= n)
             t->bph = 2;
     }
-    if (t->bph == 2 && k <= BLE_CHUNK) {
+    if (t->bph == 2 && k < BLE_PAYLOAD) {
         c[k++] = FEND;
         done = 1;
     }
+    _Static_assert(3 + 10 + 2 + BLE_PAYLOAD + 2 <= 40, "bt_send_at's line buffer is 40 bytes");
     char cmd[10] = { 'D', 'A', 'T', 'A', '=', '0', '0', ',', (char)('0' + k / 10), (char)('0' + k % 10) };
     bt_queue_cmd(0x1B, cmd, sizeof cmd, c, k);
     if (done) {
