@@ -369,11 +369,14 @@ def configure(model, region):
         return
     name = {"uv": "D878UV", "uvii": "D878UVII"}[model]
     STOCK, STOCK_SHA = hcfg.fw_path(model), hcfg.MODELS[model]["sha256"]["CDD"]
-    IN = hcfg.OUT / f"{name}_V4.00_bandunlock_r{region}/{name}_V4.00_bandunlock_r{region}.bin"
+    # region 0 = the stock band plan: debug channel straight on the vendor image, no band unlock
+    # (what the public web flasher ships; the unlock stays a build-it-yourself kitchen feature)
+    base = "stock" if region == 0 else f"bandunlock_r{region}"
+    IN = STOCK if region == 0 else hcfg.OUT / f"{name}_V4.00_{base}/{name}_V4.00_{base}.bin"
     IN_SHA = None                                        # not pinned: checked against a fresh rebuild
-    OUT = hcfg.OUT / f"{name}_V4.00_bandunlock_r{region}_dbg2"
+    OUT = hcfg.OUT / f"{name}_V4.00_{base}_dbg2"
     STEM = hcfg.MODELS[model]["stem"]
-    BINNAME = f"{name}_V4.00_bandunlock_r{region}_dbg2.bin"
+    BINNAME = f"{name}_V4.00_{base}_dbg2.bin"
     if model == "uv":
         return
     import port_model as PM

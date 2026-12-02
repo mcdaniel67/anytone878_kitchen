@@ -126,11 +126,13 @@ def configure(model, region):
     global STOCK, STOCK_SHA, BASELINE, BASELINE_SHA, STEM, IMG_END, RAM0, MODEL, PREFIX
     MODEL = model
     name = {"uv": "D878UV", "uvii": "D878UVII"}[model]
-    PREFIX = f"{name}_V4.00_base" if (model, region) == ("uv", 1) else f"{name}_V4.00_r{region}"
+    PREFIX = (f"{name}_V4.00_base" if (model, region) == ("uv", 1)
+              else f"{name}_V4.00_stock" if region == 0 else f"{name}_V4.00_r{region}")
     if (model, region) == ("uv", 1):
         return
     STOCK, STOCK_SHA = hcfg.fw_path(model), hcfg.MODELS[model]["sha256"]["CDD"]
-    BASELINE = hcfg.OUT / f"{name}_V4.00_bandunlock_r{region}_dbg2/{name}_V4.00_bandunlock_r{region}_dbg2.bin"
+    base = "stock" if region == 0 else f"bandunlock_r{region}"     # region 0 = stock band plan
+    BASELINE = hcfg.OUT / f"{name}_V4.00_{base}_dbg2/{name}_V4.00_{base}_dbg2.bin"
     BASELINE_SHA = None
     STEM = hcfg.MODELS[model]["stem"]
     stock = STOCK.read_bytes()
