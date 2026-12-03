@@ -13,9 +13,12 @@ APRS frames (never inside one). Commands from USB are ignored. BLE writes must s
 
 ## Login
 
-`R L <key[16]>` → `r L <ok>` (1 = session open, 0 = wrong key). The key is 16 random bytes in
-`work/kerchunk.key` (hex; created on the first `tnc` build, never committed) and is compiled into
-the image. The session closes after 15 s without a command, so the app polls status about once a
+`R L <key[16]>` → `r L <ok>` (1 = session open, 0 = wrong key). The key is compiled into the image.
+People handle it as an 8-character **radio code** (Crockford base32, no I L O U: 40 bits, e.g.
+`K7QM-3XRP`); key = first 16 bytes of SHA-256(`"kerchunk:" + code`), case and dashes ignored, O→0, I/L→1.
+The web flasher makes the code and shows it; the app derives the key the same way (`RadioCode.kt`).
+Kitchen builds read `work/kerchunk.key` (created on the first `tnc` build as a code, never committed),
+which may also hold a raw key as 32 hex digits. The session closes after 15 s without a command, so the app polls status about once a
 second. Without a session, `S` and `K` are ignored (no reply).
 
 Deliberately simple: the key goes over BLE in the clear once per connection. It keeps casual

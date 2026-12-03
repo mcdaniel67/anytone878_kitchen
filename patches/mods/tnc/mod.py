@@ -54,25 +54,42 @@ KEYFILE = Path(__file__).resolve().parents[3] / "work" / "kerchunk.key"
 PLACEHOLDER_KEY = b"Kerchunk-KEY-PH!"     # 16 bytes; tools/export_patchset.py finds and marks it
 
 
+CODE_ABC = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # Crockford base32: no I L O U
+
+
+def code_key(code):
+    """The 16-byte key for an 8-character radio code: SHA-256("kerchunk:" + code)[:16]. Same as the web
+    flasher (site/flasher.js codeKey) and the app (RadioCode.kt)."""
+    import hashlib
+    c = "".join(ch for ch in code.upper() if ch.isalnum()).replace("O", "0").replace("I", "1").replace("L", "1")
+    assert len(c) == 8 and all(ch in CODE_ABC for ch in c), "a radio code is 8 characters, like K7QM-3XRP"
+    return hashlib.sha256(b"kerchunk:" + c.encode()).digest()[:16]
+
+
+def read_key():
+    """work/kerchunk.key: an 8-character radio code (what you type into the app), or 32 hex digits."""
+    t = KEYFILE.read_text().strip()
+    if len(t) == 32 and all(ch in "0123456789abcdefABCDEF" for ch in t):
+        return bytes.fromhex(t)
+    return code_key(t)
+
+
 def prebuild(gen):
-    """Kerchunk's shared secret (16 bytes, hex in work/kerchunk.key, created on first build; never
-    committed: work/ is git-ignored). The app needs the same key (docs/remote.md)."""
+    """Kerchunk's shared secret, compiled in: work/kerchunk.key (a radio code, created on first build;
+    never committed: work/ is git-ignored). The app needs the same code (docs/remote.md)."""
     import os
     if os.environ.get("KERCHUNK_KEY") == "placeholder":    # public patch sets: the browser fills it in
         key = PLACEHOLDER_KEY
-        (gen / "remote_key.h").write_text("static const uint8_t REMOTE_KEY[16] = { %s };\n"
-                                          % ", ".join("0x%02X" % b for b in key))
-        return
-    KEYFILE.parent.mkdir(exist_ok=True)
-    if not KEYFILE.exists():
-        KEYFILE.write_text(os.urandom(16).hex() + "\n")
-        KEYFILE.chmod(0o600)
-        print("tnc: new Kerchunk key in", KEYFILE)
-    key = bytes.fromhex(KEYFILE.read_text().strip())
-    assert len(key) == 16, "work/kerchunk.key must hold 16 bytes of hex"
+    else:
+        KEYFILE.parent.mkdir(exist_ok=True)
+        if not KEYFILE.exists():
+            code = "".join(CODE_ABC[b & 31] for b in os.urandom(8))
+            KEYFILE.write_text(code[:4] + "-" + code[4:] + "\n")
+            KEYFILE.chmod(0o600)
+            print("tnc: new radio code in %s: %s (type it into the Kerchunk app)" % (KEYFILE, KEYFILE.read_text().strip()))
+        key = read_key()
     (gen / "remote_key.h").write_text("static const uint8_t REMOTE_KEY[16] = { %s };\n"
                                       % ", ".join("0x%02X" % b for b in key))
-
 
 
 def kiss(cmd, body):
@@ -389,7 +406,7 @@ def test(e, m, fw):
 
     # --- remote (Kerchunk): hello / auth / status / key over BLE, replies as cmd 6 frames
     import os
-    key = PLACEHOLDER_KEY if os.environ.get("KERCHUNK_KEY") == "placeholder" else bytes.fromhex(KEYFILE.read_text().strip())
+    key = PLACEHOLDER_KEY if os.environ.get("KERCHUNK_KEY") == "placeholder" else read_key()
     posted_keys = []
     e.stub(fw["key_post_wait"], lambda e: posted_keys.append(e.r8(fw["key_post_code"])))
     e.w8(fw["bt_q_count"], 0)
